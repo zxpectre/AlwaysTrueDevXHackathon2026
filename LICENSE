@@ -1,0 +1,52 @@
+Copyright (c) 2026 Adriano Fiorenza. All rights reserved.
+
+This repository, including its source code, specifications, documentation, designs and
+other materials (the "Work"), is proprietary. No license or right to use, copy, modify,
+merge, publish, distribute, sublicense, sell, deploy or create derivative works of the
+Work is granted, by implication, estoppel or otherwise, except as expressly stated below.
+
+1. Third-party components
+
+   Components authored by third parties, and portions of the Work derived from them,
+   remain under their own licenses and are not covered by the reservation above. They
+   are listed, with their licenses, in THIRD_PARTY_NOTICES.md. In particular, files
+   generated from the cardano-init project template retain their Apache License 2.0
+   terms to the extent they derive from that template; a copy of that license is in
+   LICENSES/Apache-2.0.txt.
+
+2. Hackathon participation notice
+
+   The author submits the Work as an entry in the Cardano DevX Hackathon, governed by
+   its Official Rules at https://alwaystrue.io/terms-hackathon (the "Rules").
+
+   Solely to the extent required by the Rules, and only for the purposes the Rules
+   state, the author grants to IOG Singapore Pte. Ltd. (the Sponsor), its parent,
+   subsidiaries, affiliates and promotion agencies, and Always True Unipessoal Lda. (the
+   Operator) (together, the "Promotion Entities"), and to the judges they appoint:
+
+   a. the right to access, clone, build, run, test and review the Work in order to
+      screen, evaluate and judge the entry; and
+
+   b. the license described in section 10 of the Rules: to use, reproduce, display,
+      distribute and adapt the entry for promotional and marketing purposes.
+
+   No other right is granted. In particular, this notice grants no right to use the
+   Work, or any part of it, in any product, service or deployment, or for any purpose
+   other than the hackathon's evaluation and promotion as defined by the Rules. The
+   author retains ownership of the Work, as the Rules provide.
+
+3. Public repository
+
+   Making this repository publicly visible, as the Rules require, grants only the rights
+   that the hosting platform's terms of service require (such as viewing the repository
+   and forking it within the platform). It does not grant any other license.
+
+4. Disclaimer
+
+   THE WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+   INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+   PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY
+   CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM, OUT OF OR IN CONNECTION WITH THE WORK
+   OR ITS USE.
+
+For any other permission, contact the author.

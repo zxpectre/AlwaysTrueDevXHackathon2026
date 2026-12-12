@@ -2,7 +2,7 @@ name = "AlwaysTrueDevXHackathon2026/on-chain"
 version = "0.0.0"
 compiler = "v1.1.24"
 plutus = "v3"
-license = "Apache-2.0"
+license = "LicenseRef-Proprietary"
 description = "On-chain validators for AlwaysTrueDevXHackathon2026"
 
 [repository]

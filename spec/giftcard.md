@@ -99,5 +99,5 @@ Rule: the locked UTxO can be spent only if the same transaction burns exactly
 ## Implementation
 
 - Validators: `on-chain/` (Aiken).
-- Transactions: `off-chain/` (GameChanger).
+- Transactions: `off-chain/` (Evolution SDK).
 - Compiled validators: `blueprint/plutus.json` (CIP-57 blueprint).

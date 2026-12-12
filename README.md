@@ -9,7 +9,9 @@ AlwaysTrueDevXHackathon2026/
 ├── Justfile                    # Task orchestration
 ├── AGENTS.md                   # Guidance for AI coding agents (CLAUDE.md imports it)
 ├── on-chain/                   # Aiken
-├── off-chain/                  # GameChanger (TypeScript)
+├── off-chain/                  # Evolution SDK (TypeScript), main off-chain
+├── off-chain-wallet/           # GameChanger wallet (TypeScript), secondary off-chain on Preprod
+├── devnet/                     # Yaci DevKit (TypeScript)
 ├── blueprint/                  # CIP-57 Plutus blueprint (drop or build plutus.json here)
 ├── spec/                       # Protocol specification (plain Markdown)
 └── README.md
@@ -21,6 +23,25 @@ AlwaysTrueDevXHackathon2026/
 just build    # Build all components (on-chain first, so the blueprint exists)
 just test     # Build the blueprint, then run every component's tests in order
 just clean    # Remove build artifacts
+```
+
+## Shortcuts: switching between Yaci and Preview
+
+```md
+# Yaci (devnet local)
+just up                          # levanta Yaci y escribe INDEXER_URL en .env (Ctrl-C para parar)
+just build                       # en otra terminal
+just create MyGift 10000000      # MNEMONIC en off-chain/.env.local
+just redeem <address>
+just down                        # apaga Yaci y limpia .env → vuelve a Preview
+
+# Preview (Demeter)
+just down                        # asegura INDEXER_URL vacío
+# off-chain/.env.local: DEMETER_API_KEY (Preview) + MNEMONIC con tADA
+just status / just create … / just redeem …
+
+# Wallet GameChanger (solo Preprod, no usa Yaci ni Preview)
+just gc help | just gc wallet | just gc create MyGift 10 | just gc redeem
 ```
 
 ## Development
@@ -38,13 +59,33 @@ just build-on-chain
 just test-on-chain
 ```
 
-## Off-chain: GameChanger
+## Off-chain: Evolution SDK
 
 The `off-chain/` directory contains the transaction building and submission logic written in TypeScript.
 
 ```bash
 just build-off-chain
 just test-off-chain
+```
+
+### Off-chain wallet: GameChanger (secondary)
+
+`off-chain-wallet/` is a second off-chain component: the Gift Card through GameChanger Wallet (GCScript intents, a TypeScript library and examples). It reads the same `blueprint/plutus.json`. It is not part of the aggregate `build`/`test`/`clean`.
+
+GameChanger has no Preview, so this component pins `CARDANO_NETWORK=preprod` in its own `Justfile` and `.env`; the root `.env` keeps the main off-chain's network. Set `GC_NETWORK=mainnet` to override. Its provider key (`DEMETER_API_KEY`) goes in `off-chain-wallet/.env`.
+
+```bash
+just build-off-chain-wallet
+just test-off-chain-wallet
+just -f off-chain-wallet/Justfile help
+```
+
+## Devnet: Yaci DevKit
+
+The `devnet/` directory runs a local throwaway chain via Yaci DevKit. `just test-integration` spins it up, runs an integration smoke test, and tears it down; `just -f devnet/Justfile dev` starts a persistent devnet that off-chain components connect to automatically (via `.env`).
+
+```bash
+just test-integration
 ```
 
 ## Network

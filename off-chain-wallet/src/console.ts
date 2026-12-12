@@ -64,7 +64,7 @@ export function paint(color: Color, value: string, enabled = terminal().color): 
 
 // Commands are printed relative to where the user ran just (the Justfile exports it).
 export function cli(command = "", env: Env = process.env): string {
-  let prefix = "just -f off-chain/Justfile";
+  let prefix = "just -f off-chain-wallet/Justfile";
   try {
     if (env.GC_INVOKED_FROM) {
       const path = relative(realpathSync(env.GC_INVOKED_FROM), ROOT);

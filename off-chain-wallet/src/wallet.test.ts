@@ -265,13 +265,13 @@ describe("CLI wallet returns", () => {
           const screen = output.join("\n");
           if (action === "wallet") {
             // The address is saved, so the next step needs no arguments.
-            expect(screen).toMatch(/> just -f off-chain\/Justfile create$/m);
+            expect(screen).toMatch(/> just -f off-chain-wallet\/Justfile create$/m);
             expect(readFileSync(resolve(fixture, ".env"), "utf8")).toContain(`WALLET_ADDRESS=${redeemAddress}`);
             expect(screen).toContain("DEMETER_API_KEY=");
           } else if (action === "create") {
             expect(screen).toContain("Gift locked on chain");
             // Bare when it is the only gift; the fixture already holds another one.
-            expect(screen).toContain(`just -f off-chain/Justfile redeem ${address}`);
+            expect(screen).toContain(`just -f off-chain-wallet/Justfile redeem ${address}`);
             expect(screen).toContain("https://preprod.cardanoscan.io/transaction/");
           } else {
             expect(screen).toContain("Gift redeemed on chain");

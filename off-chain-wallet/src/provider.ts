@@ -39,7 +39,7 @@ export function blockfrost(network: Network, env: Record<string, string | undefi
   const configured = env.BLOCKFROST_URL?.trim();
   const demeterKey = env.DEMETER_API_KEY?.trim();
   const custom = Boolean(configured);
-  if (!configured && !demeterKey) throw new Error("Set DEMETER_API_KEY in off-chain/.env, or BLOCKFROST_URL for another Blockfrost-compatible API.");
+  if (!configured && !demeterKey) throw new Error("Set DEMETER_API_KEY in off-chain-wallet/.env, or BLOCKFROST_URL for another Blockfrost-compatible API.");
   // The key becomes a hostname label, so it may only hold label characters.
   if (!custom && !/^[A-Za-z0-9_-]{1,63}$/.test(demeterKey!)) throw new Error("DEMETER_API_KEY must contain only letters, digits, hyphens or underscores.");
   const variable = custom ? "BLOCKFROST_URL" : "DEMETER_API_KEY";
@@ -169,7 +169,7 @@ export const FAUCET_PAGE = "https://docs.cardano.org/cardano-testnet/tools/fauce
 
 export async function requestTestAda(address: string, key: string | undefined, request: Fetch = fetch): Promise<void> {
   if (!isWalletAddress(address, "preprod")) throw new Error("The faucet needs an addr_test1 payment address.");
-  if (!key?.trim()) throw new Error("Set CARDANO_FAUCET_API_KEY in off-chain/.env.");
+  if (!key?.trim()) throw new Error("Set CARDANO_FAUCET_API_KEY in off-chain-wallet/.env.");
   const url = new URL(`https://faucet.preprod.world.dev.cardano.org/send-money/${address}`);
   url.searchParams.set("api_key", key.trim());
   let response: Response;

@@ -46,7 +46,7 @@ Why this matters:
 ## Layout
 
 ```
-off-chain/
+off-chain-wallet/
 ├── src/intents/*.gcscript.jsonc   # the two intents: edit these
 ├── src/contract.ts                # Gift Card library (browser-safe)
 ├── src/node.ts                    # Node helpers: .env, network, provider
@@ -64,7 +64,7 @@ From the generated project root:
 
 ```sh
 just build
-just -f off-chain/Justfile wallet
+just -f off-chain-wallet/Justfile wallet
 ```
 
 `just build` compiles the on-chain validators, then builds the off-chain
@@ -76,8 +76,8 @@ of every command.
 Open the GameChanger link printed by `wallet`. Create a wallet if you do not
 have one. On Preprod, use the GameChanger airdrop to get test ADA. Approve
 sharing your public address and return to the terminal. The address is saved in
-`off-chain/.env`, so then run `just -f off-chain/Justfile create`, and
-`just -f off-chain/Justfile redeem` once it is confirmed. Each command prints
+`off-chain-wallet/.env`, so then run `just -f off-chain-wallet/Justfile create`, and
+`just -f off-chain-wallet/Justfile redeem` once it is confirmed. Each command prints
 the next step.
 
 The full journey takes three commands: connect the wallet, lock a gift, then
@@ -90,7 +90,7 @@ terminal. The exported JSON is the receipt the CLI saves and checks on chain.
 
 ![GameChanger Wallet after approving Redeem](screenshots/4-wallet-done.webp)
 
-Set your provider in `off-chain/.env`. Create a Blockfrost port on
+Set your provider in `off-chain-wallet/.env`. Create a Blockfrost port on
 [Demeter](https://console.demeter.run/) for your network and paste its key:
 
 ```dotenv
@@ -110,13 +110,13 @@ and prints a note. The Aiken gift card does not depend on the network. For
 Mainnet, set `CARDANO_NETWORK=mainnet` and run `just build`. Mainnet uses real
 ADA.
 
-To request official Preprod test ADA, run `just -f off-chain/Justfile faucet`.
+To request official Preprod test ADA, run `just -f off-chain-wallet/Justfile faucet`.
 Set `CARDANO_FAUCET_API_KEY` for direct CLI requests.
 Without a key, the command links to the official form and prints the address
 to paste. Wait for funds to arrive before running Create.
 
 ```sh
-just -f off-chain/Justfile help
+just -f off-chain-wallet/Justfile help
 ```
 
 `help` lists every command. `studio` prints the online IDE link, and `outputs`
@@ -127,8 +127,8 @@ serves the examples page on your computer.
 Use `create <name> <ADA> [wallet-address]` for a different gift, for example
 `create MyGift 10`. Use `redeem <name>` when you have several gifts. If a
 transaction is still confirming, run `status` before retrying. Inside
-`off-chain/`, the short form works too: `just create`. Receipts live in ignored
-`off-chain/data/` and survive `just clean`. If Create fails, check that no draft
+`off-chain-wallet/`, the short form works too: `just create`. Receipts live in ignored
+`off-chain-wallet/data/` and survive `just clean`. If Create fails, check that no draft
 or pending transaction in your wallet is using the same UTxO.
 
 ## Use the library
@@ -138,7 +138,7 @@ not generated from the intents; it wraps the built ones. Import it from a
 browser or a Node app:
 
 ```ts
-import { GiftCardContract } from "<project>-off-chain";
+import { GiftCardContract } from "<project>-off-chain-wallet";
 
 const contract = new GiftCardContract({ network: "preprod" });
 const intent = contract.createGiftCard("MyGift", { txHash, outputIndex }, 10_000_000n);
@@ -148,12 +148,12 @@ const url = await contract.toUrl(intent, "https://your.app/return");
 Pass a wallet UTxO picked by your provider as `{ txHash, outputIndex }`. The
 wallet returns the receipt to your URL; decode it with `contract.decodeResult`.
 Node apps can read the project `.env` with
-`createGiftCardContractFromEnv()` from `<project>-off-chain/node`.
+`createGiftCardContractFromEnv()` from `<project>-off-chain-wallet-wallet/node`.
 
 ## Edit and explore
 
-- `just -f off-chain/Justfile studio` prints the editable GCScript Studio link.
-- `just -f off-chain/Justfile outputs` serves the examples index. Start with
+- `just -f off-chain-wallet/Justfile studio` prints the editable GCScript Studio link.
+- `just -f off-chain-wallet/Justfile outputs` serves the examples index. Start with
   React or Studio. Static examples need real parameters to work in the wallet.
 - `examples/dist/` holds React, HTML, dependency-free HTML, buttons, Express
   examples, wallet URLs, QR codes, GCScript and Studio files, plus a readable

@@ -2,7 +2,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSy
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** The off-chain component directory. */
+/** The off-chain-wallet component directory. */
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** Generated directories that `just clean` removes. data/ (saved gifts) is never one of them. */
@@ -12,7 +12,7 @@ export const GENERATED = ["dist", ".cache", "examples/dist"];
 export function safePath(name: string, root = ROOT): string {
   const target = resolve(root, name);
   if (!name || target === root || !target.startsWith(root + sep) || realpathSync(root) !== root) {
-    throw new Error("Expected a path inside the off-chain component.");
+    throw new Error("Expected a path inside the off-chain-wallet component.");
   }
   let current = root;
   for (const part of relative(root, target).split(sep)) {

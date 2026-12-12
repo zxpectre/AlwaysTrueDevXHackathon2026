@@ -1,26 +1,109 @@
+# ---------------------------------------------------------------------------
+# Private / local-only
+# ---------------------------------------------------------------------------
+private/
+
+# ---------------------------------------------------------------------------
+# Environment files (any directory)
+# Secrets such as MNEMONIC or DEMETER_API_KEY live here. Templates stay tracked.
+# ---------------------------------------------------------------------------
+.env
+.env.*
+*.env
+.envrc
+!.env.example
+!.env.*.example
+!*.env.example
+!.env.template
+!.env.sample
+
+# ---------------------------------------------------------------------------
+# Logs (any directory, incl. Yaci DevKit / yaci-cli)
+# ---------------------------------------------------------------------------
+logs/
+*.log
+*.log.*
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+yaci-cli.history
+*.history
+.yaci*/
+yaci-*/data/
+
+# ---------------------------------------------------------------------------
 # Build artifacts
+# ---------------------------------------------------------------------------
 /target/
 build/
 dist/
+out/
+*.tsbuildinfo
 # Generated code (e.g. blueprint bundled into the off-chain library)
 *.generated.ts
 
-# Dependencies
+# ---------------------------------------------------------------------------
+# Dependencies & caches
+# ---------------------------------------------------------------------------
 node_modules/
+.npm/
+.pnpm-store/
+.yarn/
+.cache/
+.eslintcache
+.turbo/
+.vite/
+coverage/
+.nyc_output/
 
-# Environment
-.env
-.env.local
-# The off-chain secrets file (MNEMONIC). The root .env is the shared
-# connection seam and is committed.
-off-chain/.env
+# ---------------------------------------------------------------------------
+# Component runtime data
+# ---------------------------------------------------------------------------
+off-chain-wallet/data/
 
-# IDE
+# ---------------------------------------------------------------------------
+# Secrets & keys
+# ---------------------------------------------------------------------------
+*.skey
+*.pem
+*.key
+*.p12
+secrets.json
+credentials.json
+
+# ---------------------------------------------------------------------------
+# Runtime / temp
+# ---------------------------------------------------------------------------
+*.pid
+*.seed
+*.pid.lock
+*.tmp
+*.temp
+tmp/
+temp/
+*.bak
+*.orig
+
+# ---------------------------------------------------------------------------
+# Editors & IDE
+# ---------------------------------------------------------------------------
 .idea/
-.vscode/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
 *.swp
 *.swo
+*~
+*.sublime-workspace
+.claude/settings.local.json
 
+# ---------------------------------------------------------------------------
 # OS
+# ---------------------------------------------------------------------------
 .DS_Store
+._*
 Thumbs.db
+ehthumbs.db
+Desktop.ini

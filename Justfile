@@ -19,14 +19,59 @@ test-on-chain:
     @echo '{{BOLD + CYAN}}▶ on-chain · testing · Aiken{{NORMAL}}'
     @just -f on-chain/Justfile test
 
-# --- Off-chain (GameChanger) ---
+# --- Off-chain (Evolution SDK) ---
 build-off-chain:
-    @echo '{{BOLD + CYAN}}▶ off-chain · building · GameChanger{{NORMAL}}'
+    @echo '{{BOLD + CYAN}}▶ off-chain · building · Evolution SDK{{NORMAL}}'
     @just -f off-chain/Justfile build
 
 test-off-chain:
-    @echo '{{BOLD + CYAN}}▶ off-chain · testing · GameChanger{{NORMAL}}'
+    @echo '{{BOLD + CYAN}}▶ off-chain · testing · Evolution SDK{{NORMAL}}'
     @just -f off-chain/Justfile test
+
+# --- Off-chain wallet (GameChanger, secondary) ---
+# Not part of the aggregate build/test/clean: the main off-chain is Evolution SDK.
+# Runs on Preprod (pinned in off-chain-wallet/Justfile); the root .env is untouched.
+build-off-chain-wallet:
+    @echo '{{BOLD + CYAN}}▶ off-chain-wallet · building · GameChanger{{NORMAL}}'
+    @just -f off-chain-wallet/Justfile build
+
+test-off-chain-wallet:
+    @echo '{{BOLD + CYAN}}▶ off-chain-wallet · testing · GameChanger{{NORMAL}}'
+    @just -f off-chain-wallet/Justfile test
+
+# --- Devnet (Yaci DevKit) ---
+test-integration:
+    @echo '{{BOLD + CYAN}}▶ devnet · integration test · Yaci DevKit{{NORMAL}}'
+    @just -f devnet/Justfile test
+
+# --- Shortcuts (run from the root) ---
+# Network follows the root .env: a running Yaci devnet (INDEXER_URL set) wins,
+# otherwise CARDANO_NETWORK (preview) via Demeter.
+
+# Start the Yaci devnet in the foreground (Ctrl-C to stop); writes INDEXER_URL to .env.
+up:
+    @just -f devnet/Justfile dev
+
+# Stop the Yaci devnet and clear its .env vars (back to preview/Demeter).
+down:
+    @just -f devnet/Justfile clean
+
+# Show the loaded blueprint and whether the env is ready for txs.
+status:
+    @just -f off-chain/Justfile dev
+
+# Create a gift card. Example: just create MyGift 10000000
+create token lovelace:
+    @just -f off-chain/Justfile create {{token}} {{lovelace}}
+
+# Redeem the gift locked at <address> (printed by `just create`).
+redeem address:
+    @just -f off-chain/Justfile redeem {{address}}
+
+# GameChanger wallet CLI (Preprod). Example: just gc create MyGift 10
+[positional-arguments]
+gc *args:
+    @just -f off-chain-wallet/Justfile "$@"
 
 # --- Aggregate tasks ---
 build: build-on-chain build-off-chain
@@ -35,11 +80,12 @@ build: build-on-chain build-off-chain
 # Build the blueprint first (consumers read ../blueprint/plutus.json), then run
 # each component's tests in role order. A fullstack `protocol` component is the
 # blueprint producer, so it builds and tests first.
-test: build-on-chain test-on-chain test-off-chain
+test: build-on-chain test-on-chain test-off-chain test-integration
     @echo '{{BOLD + BLACK + BG_GREEN}}  ✓  All tests passed  {{NORMAL}}'
 
 clean:
     just -f on-chain/Justfile clean
     just -f off-chain/Justfile clean
+    just -f devnet/Justfile clean
     rm -f blueprint/plutus.json
     @echo '{{BOLD + GREEN}}✓ Clean complete{{NORMAL}}'

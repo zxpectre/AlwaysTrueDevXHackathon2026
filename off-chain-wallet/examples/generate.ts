@@ -72,7 +72,7 @@ tbody th{font-weight:600}td a{white-space:nowrap}td.joined{text-align:center;bac
 <p class="note">📦 <strong>${FORMATS.lib}</strong>: custom code written for cardano-init, not generated from the intents. It wraps the built intents: ${["contract.ts", "contract.js"].map(file => link(`lib/${file}`, file)).join(" · ")}</p>
 <p class="note"><span class="tag live">⚡ Interactive</span> examples take the intent arguments at runtime, so they work with any UTxO or gift. <span class="tag">📄 Static</span> outputs embed fixed example arguments.</p>
 <div class="note warn"><strong>⚠️ Static outputs can fail in the wallet.</strong> They embed example arguments, so regenerate them with real parameters: an unspent wallet UTxO for Create, and the gift output for Redeem. Ways to get them:
-<ol><li>💻 Run <code>just -f off-chain/Justfile create</code> or <code>redeem</code>: it picks the parameters and launches the wallet for you.</li>
+<ol><li>💻 Run <code>just -f off-chain-wallet/Justfile create</code> or <code>redeem</code>: it picks the parameters and launches the wallet for you.</li>
 <li>🔎 Pick a UTxO manually in <a href="https://wallet.gamechanger.finance/utxos">your wallet's UTxO list</a>. Choose one that is <strong>not reserved</strong> by a draft or pending transaction, or the wallet will leave it out of the transaction.</li>
 <li>⚡ Use an interactive example above: it captures the required values at runtime and allows you to change parameters (check in Options/captured exports).</li></ol></div>
 <nav class="footer"><a href="${DOCS}">📘 Documentation</a><a href="https://github.com/GameChangerFinance/gcscript-dsl-skill">🤖 Coding agent skill</a></nav></main></html>`;
@@ -166,13 +166,13 @@ export async function generateExamples(intents: BuiltIntents, network: Network):
     });
   } catch (error) {
     write(log, diagnostics + (error as Error).message + "\n");
-    throw new Error("Could not generate the examples. See off-chain/" + log + ".", { cause: error });
+    throw new Error("Could not generate the examples. See off-chain-wallet/" + log + ".", { cause: error });
   }
   if (diagnostics) {
     write(log, diagnostics);
     const known = "Not implemented: HTMLCanvasElement's getContext() method: without installing the canvas npm package";
     if (diagnostics.split("\n").some(line => line && line !== known)) {
-      note("warning", "Example diagnostics: off-chain/" + log + ".");
+      note("warning", "Example diagnostics: off-chain-wallet/" + log + ".");
     }
   }
   return result!;

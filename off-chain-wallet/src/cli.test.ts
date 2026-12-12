@@ -42,7 +42,7 @@ describe("terminal output", () => {
       const output = summary("preprod", "DemoGift", "5000000", { columns, tty: true, color: false });
       expect(output).not.toContain("\x1b");
       expect(output).toContain("5 tADA");
-      expect(output).toContain("just -f off-chain/Justfile wallet");
+      expect(output).toContain("just -f off-chain-wallet/Justfile wallet");
       expect(output).not.toContain("http");
       for (const line of output.split("\n").filter(line => /^[╭│╰]/.test(line))) {
         expect(Array.from(line).length).toBeLessThanOrEqual(columns);
@@ -61,10 +61,10 @@ describe("terminal output", () => {
     for (const ada of ["-1", "1.1234567", "1e6", "", "5 "]) expect(() => toLovelace(ada)).toThrow("ADA");
     expect(formatAda("2500000", "preprod")).toBe("2.5 tADA");
     expect(formatAda("2000000", "mainnet")).toBe("2 ADA");
-    expect(cli("status", {})).toBe("just -f off-chain/Justfile status");
+    expect(cli("status", {})).toBe("just -f off-chain-wallet/Justfile status");
     expect(cli("status", { GC_INVOKED_FROM: root })).toBe("just status");
     expect(cli("status", { GC_INVOKED_FROM: resolve(root, "..") })).toBe(`just -f ${basename(root)}/Justfile status`);
-    expect(cli("status", { GC_INVOKED_FROM: "/nonexistent/path" })).toBe("just -f off-chain/Justfile status");
+    expect(cli("status", { GC_INVOKED_FROM: "/nonexistent/path" })).toBe("just -f off-chain-wallet/Justfile status");
   });
   it("degrades boxes, emoji and links on plain terminals", () => {
     const plain = box("Title", ["row", null, [["styled", "cyan"]]], { tty: false, color: false });
@@ -122,13 +122,13 @@ describe("commands", () => {
     const noWallet = run(["create"], root, env);
     expect(noWallet.status).toBe(1);
     expect(noWallet.stderr).toContain("Connect your Preprod wallet first");
-    expect(noWallet.stderr).toContain("just -f off-chain/Justfile wallet");
+    expect(noWallet.stderr).toContain("just -f off-chain-wallet/Justfile wallet");
     const address = "addr_test1" + "q".repeat(55);
     const noProvider = run(["create", "MyGift", "2.5", address], root, env);
     expect(noProvider.status).toBe(1);
     expect(noProvider.stderr).toContain("create a Blockfrost port for Preprod");
     expect(noProvider.stderr).toContain("DEMETER_API_KEY=<your Demeter key>");
-    expect(noProvider.stderr).toContain(`just -f off-chain/Justfile create MyGift 2.5 ${address}`);
+    expect(noProvider.stderr).toContain(`just -f off-chain-wallet/Justfile create MyGift 2.5 ${address}`);
   });
   it("prints the official faucet form and the address to paste without a key", () => {
     const address = "addr_test1" + "q".repeat(55);
@@ -295,8 +295,8 @@ describe("optional examples", () => {
         expect(result.status).toBe(0);
         expect(result.stderr).toBe("");
         expect(result.stdout).toContain("Examples not included");
-        expect(result.stdout).toContain("git checkout -- off-chain/examples");
-        expect(result.stdout).toContain(`just -f off-chain/Justfile ${command}`);
+        expect(result.stdout).toContain("git checkout -- off-chain-wallet/examples");
+        expect(result.stdout).toContain(`just -f off-chain-wallet/Justfile ${command}`);
         expect(result.stdout).not.toMatch(/Error|✗/);
       }
     } finally { copy.remove(); }

@@ -1,59 +1,41 @@
-# Off-chain component (GameChanger) — Gift Card
+# Off-chain component (Evolution SDK) — GiftCard
 # Part of AlwaysTrueDevXHackathon2026
-default: help
 
-# Lets the CLI print commands the way you can type them from where you are.
-export GC_INVOKED_FROM := invocation_directory()
-
-cli := "node --import tsx src/cli.ts"
-
-# Install dependencies only when node_modules is missing or package.json changed.
+# Install dependencies only when needed — node_modules is missing, or
+# package.json changed since the last install. Keeps repeat runs fast and quiet
+# (no npm output at all when deps are already up to date). 
+#`--no-fund --no-audit --loglevel=error` trims npm's noise when it does run.
+# Delete node_modules (or `just clean`) to force a fresh install.
 _install:
-    @node scripts/install.mjs
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
 
-# Build the intents (src/intents/ → dist/intents/), the importable library in
-# dist/ and, when examples/ is present, the integration examples.
-build: _install
-    @{{cli}} build
+# The blueprint bundle runs explicitly (not only via npm "pre" hooks), so it
+# also works with ignore-scripts=true in ~/.npmrc.
+_bundle: _install
+    @node scripts/bundle-blueprint.mjs
 
-test: _install
-    @{{cli}} test
+# Build the importable library into dist/ (JS + type declarations).
+build: _bundle
+    @npm run --silent build
 
-[private]
-dev: _install
-    @{{cli}} outputs
+test: _bundle
+    @npm run --silent test
 
-# Serve the integration examples (examples/).
-outputs: _install
-    @{{cli}} outputs
+# Status: show the loaded blueprint and whether the env is ready for txs.
+dev: _bundle
+    npm run start
 
-wallet: _install
-    @{{cli}} wallet
+# Create a gift card: mint a token and lock <lovelace> at the script address.
+# Submits to the local devnet if one is running (INDEXER_URL in ../.env), else
+# to Demeter (needs DEMETER_API_KEY). Needs MNEMONIC either way — see
+# .env.example.
+create token lovelace: _bundle
+    npx tsx src/cli.ts create {{token}} {{lovelace}}
 
-[positional-arguments]
-faucet *args: _install
-    @{{cli}} faucet "$@"
+# Redeem the gift card locked at redeem script address <address> (printed by
+# `just create`).
+redeem address: _bundle
+    npx tsx src/cli.ts redeem {{address}}
 
-help: _install
-    @{{cli}} help
-
-# Lock ADA in a gift. Example: just -f off-chain/Justfile create MyGift 10
-[positional-arguments]
-create *args: _install
-    @{{cli}} create "$@"
-
-[positional-arguments]
-redeem *args: _install
-    @{{cli}} redeem "$@"
-
-status: _install
-    @{{cli}} status
-
-studio: _install
-    @{{cli}} studio
-
-links: _install
-    @{{cli}} links
-
-clean: _install
-    @{{cli}} clean
+clean:
+    @rm -rf node_modules dist

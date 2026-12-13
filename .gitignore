@@ -62,6 +62,8 @@ coverage/
 # Component runtime data
 # ---------------------------------------------------------------------------
 off-chain-wallet/data/
+# Off-chain CLI state: owner master secret, instruments, Pays, devnet deployment.
+off-chain/.data/
 
 # ---------------------------------------------------------------------------
 # Secrets & keys

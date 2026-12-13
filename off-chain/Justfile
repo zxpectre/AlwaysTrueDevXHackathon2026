@@ -1,41 +1,64 @@
-# Off-chain component (Evolution SDK) — GiftCard
+# Off-chain component (Evolution SDK): the GCQL-2026 library, dev CLI and demos.
 # Part of AlwaysTrueDevXHackathon2026
+#
+# The network follows the root .env: a running Yaci devnet (INDEXER_URL set)
+# wins, otherwise CARDANO_NETWORK (preview) through Demeter. Every CLI command
+# accepts --network devnet|preview|preprod|mainnet to override it.
 
-# Install dependencies only when needed — node_modules is missing, or
-# package.json changed since the last install. Keeps repeat runs fast and quiet
-# (no npm output at all when deps are already up to date). 
-#`--no-fund --no-audit --loglevel=error` trims npm's noise when it does run.
-# Delete node_modules (or `just clean`) to force a fresh install.
+# Commands printed by the CLI are relative to where `just` ran.
+export GCQL_INVOKED_FROM := invocation_directory()
+
+# Install dependencies only when node_modules is missing or package.json
+# changed since the last install (no npm output when they are up to date).
 _install:
     @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
 
-# The blueprint bundle runs explicitly (not only via npm "pre" hooks), so it
-# also works with ignore-scripts=true in ~/.npmrc.
+# Bundle ../blueprint/plutus.json into the library (explicit, so it also works
+# with ignore-scripts=true in ~/.npmrc).
 _bundle: _install
     @node scripts/bundle-blueprint.mjs
 
 # Build the importable library into dist/ (JS + type declarations).
 build: _bundle
-    @npm run --silent build
+    @rm -rf dist
+    @npx tsc
 
+# Type-check everything, tests and scripts included.
+typecheck: _bundle
+    @npx tsc -p tsconfig.test.json
+
+# Unit and offline tests: codec vectors, rules, and every operation run by the
+# real validator on an emulated ledger (no network).
 test: _bundle
-    @npm run --silent test
+    @npx tsc -p tsconfig.test.json
+    @npx vitest run
 
-# Status: show the loaded blueprint and whether the env is ready for txs.
-dev: _bundle
-    npm run start
+# End-to-end on a running network: the devnet when up (just up), or
+# GCQL_E2E_NETWORK=preview|preprod with a funded MNEMONIC.
+test-e2e: _bundle
+    @npx vitest run -c vitest.e2e.config.ts
 
-# Create a gift card: mint a token and lock <lovelace> at the script address.
-# Submits to the local devnet if one is running (INDEXER_URL in ../.env), else
-# to Demeter (needs DEMETER_API_KEY). Needs MNEMONIC either way — see
-# .env.example.
-create token lovelace: _bundle
-    npx tsx src/cli.ts create {{token}} {{lovelace}}
+# The dev CLI. Example: just cli status · just cli help
+[positional-arguments]
+cli *args: _bundle
+    @npx tsx src/cli/main.ts "$@"
 
-# Redeem the gift card locked at redeem script address <address> (printed by
-# `just create`).
-redeem address: _bundle
-    npx tsx src/cli.ts redeem {{address}}
+# Wallets, deployment checks, instruments and open escrows.
+status *args: _bundle
+    @npx tsx src/cli/main.ts status {{args}}
+
+# Guided scenarios. Example: just demo happy --auto · just demo all --step
+[positional-arguments]
+demo *args: _bundle
+    @npx tsx src/cli/main.ts demo "$@"
+
+# Snapshot protocol parameters for the offline tests (needs DEMETER_API_KEY).
+fetch-params network="preview": _install
+    @npx tsx scripts/fetch-protocol-params.ts {{network}}
+
+# Re-export test vectors from the on-chain tests (needs aiken).
+vectors: _install
+    @node scripts/export-vectors.mjs
 
 clean:
     @rm -rf node_modules dist

@@ -3,10 +3,10 @@
 | Field | Value |
 |---|---|
 | Title | GCQL-2026 |
-| Version | 0.0.1 |
+| Version | 0.0.3 |
 | Status | Draft |
 | Author | zxpectre |
-| Date | 2026-12-12 |
+| Date | 2026-12-13 |
 
 
 Anchors are frozen. Any change to an anchor ID or to anchored normative text requires explicit written approval from the author.
@@ -49,7 +49,7 @@ Additional conventions:
 ## 2. Terminology
 
 ### DEF-LINK {#DEF-LINK}
-A **link** is a byte string that is an element of a hash chain `x_n, …, x_0` with
+A **link** is a 32-byte string that is an element of a hash chain `x_n, …, x_0` with
 `x_(i-1) = blake2b_256(x_i)`. (OPEN-03)
 
 ### DEF-LOCK {#DEF-LOCK}
@@ -141,11 +141,15 @@ An address is **well formed** when its payment credential is a 28-byte hash, its
 part is absent or a 28-byte credential, and it is not a pointer address.
 
 ### DEF-BEFORE {#DEF-BEFORE}
-A transaction is **before X** when its validity range has a finite upper bound `≤ X`.
+A transaction is **before X** when its validity range has a finite upper bound `≤ X`,
+comparing the bound value as presented in the script context, whether or not it is
+inclusive.
 (OPEN-14)
 
 ### DEF-AFTER {#DEF-AFTER}
-A transaction is **after X** when its validity range has a finite lower bound `> X`.
+A transaction is **after X** when its validity range has a finite lower bound `> X`,
+comparing the bound value as presented in the script context, whether or not it is
+inclusive.
 (OPEN-14)
 
 ### DEF-BURNED {#DEF-BURNED}
@@ -171,8 +175,8 @@ script of the operator (Plutus V2 or V3) is suggested for the future.
 `releaseFee` used when the fee source is the fallback values. Value: 2 000 000 lovelace.
 
 #### PARAM-FALLBACK-SWEEP-FEE {#PARAM-FALLBACK-SWEEP-FEE}
-`sweepFee` used when the fee source is the fallback values. Value: twice the initial
-`sweepFee` of the settings UTxO. (OPEN-06)
+`sweepFee` used when the fee source is the fallback values. Value: 2 000 000 lovelace,
+twice the initial `sweepFee` of the settings UTxO, which is 1 000 000 lovelace.
 
 #### PARAM-MIN-RELEASE-FEE {#PARAM-MIN-RELEASE-FEE}
 Minimum valid `releaseFee`. Value: 1 000 000 lovelace.
@@ -267,8 +271,8 @@ inputs into a new escrow.
   - Script inputs: UTxOs at one instrument or successor address with parameters `P`
     ([R-OFF-07](#R-OFF-07)).
   - Reference inputs: at most one holding the settings asset ([R-SET-01](#R-SET-01)).
-  - Redeemer: `P`, `y` and the escrow parameters `E`. The `OP-PAY` redeemer is the
-    canonical record of `E`, with `u` as seen by the script; any party can rebuild `E`
+  - Redeemer: `P`, `y` and the escrow parameters `E`. The `OP-PAY` redeemer of the
+    marker input ([R-INP-03](#R-INP-03)) is the canonical record of `E`, with `u` as seen by the script; any party can rebuild `E`
     from the chain.
 - **Preconditions:**
   - The transaction has a finite validity upper bound `u`.
@@ -308,8 +312,8 @@ successor.
 - **Preconditions:** none beyond the authorization and the reference-input limit.
 - **Outputs:**
   - one output at the successor derived per [R-ADDR-04](#R-ADDR-04), owed value = balance;
-  - one output at the fee source's `treasuryAddr`, owed value = the fee source's
-    `sweepFee` in ADA, carrying the marker as inline datum. (OPEN-09, OPEN-11)
+  - if the fee source's `sweepFee` is greater than 0, one output at the fee source's
+    `treasuryAddr`, owed value = the fee source's `sweepFee` in ADA, carrying the marker as inline datum. (OPEN-09, OPEN-11)
 - **Fees:** network fee and `sweepFee` paid by the party submitting the transaction.
 - **Time windows:** when the fee source is the settings UTxO, [R-SET-03](#R-SET-03).
 
@@ -337,8 +341,8 @@ A third party cancels an escrow before `cancelUntil`.
 - **Preconditions:** none.
 - **Outputs:**
   - one output at the successor derived from `E.succParams`, owed value = balance;
-  - one output at `E.treasuryAddr`, owed value = `E.sweepFee` in ADA, carrying the marker as
-    inline datum. (OPEN-11)
+  - if `E.sweepFee` is greater than 0, one output at `E.treasuryAddr`, owed value =
+    `E.sweepFee` in ADA, carrying the marker as inline datum. (OPEN-11)
 - **Fees:** network fee and `E.sweepFee` paid by the party submitting the transaction.
 - **Time windows:** the transaction is before `E.cancelUntil`.
 
@@ -413,6 +417,11 @@ Rationale (source, rule 4): two escrows in one `Release` would let one successor
 #### R-INP-02 {#R-INP-02}
 A transaction that spends an escrow MUST have exactly one script input.
 
+#### R-INP-03 {#R-INP-03}
+The validator MUST check the operation against the redeemer of the marker input only. The
+redeemer of any other script input MUST satisfy [R-GEN-03](#R-GEN-03) for that input and
+is otherwise ignored.
+
 ### 6.3 Outputs
 
 #### R-OUT-01 {#R-OUT-01}
@@ -436,7 +445,8 @@ Rationale (source, rule 4): no output settles two debts, including debts of othe
 
 #### R-LINK-01 {#R-LINK-01}
 An operation that requires a link of depth `k` MUST verify `H^k(y) = L` for exactly that
-`k`, where `L` is the reference lock of the operation. `k` MUST be 1 or 2.
+`k`, where `L` is the reference lock of the operation. `k` MUST be 1 or 2, and `y` MUST
+be exactly 32 bytes. (OPEN-03)
 Rationale (source, rejected alternatives): with a minimum depth, a party copying a deep link could submit a shallower one and leave the successor locked with a public link.
 
 #### R-LINK-02 {#R-LINK-02}
@@ -470,18 +480,28 @@ fee source MUST be the fallback values.
 
 #### R-SET-03 {#R-SET-03}
 In `OP-PAY` and `OP-REFUND-RESCUE`, when the fee source is the settings UTxO, the validity
-range MUST lie entirely before or entirely after any pending settings change. (OPEN-05)
+range MUST lie entirely before or entirely after any pending settings change. Until the
+change is applied, the settings values are the current values of the settings datum,
+also when the range lies after the pending change. (OPEN-05)
 
 #### R-SET-04 {#R-SET-04}
 Operations other than `OP-PAY` and `OP-REFUND-RESCUE` MUST NOT read the settings UTxO or
 the fallback values. Escrow operations MUST use only the values recorded in `E`.
 Rationale (source, rule 3): escrows remain settleable and refundable if the settings asset is burned.
 
+#### R-SET-05 {#R-SET-05}
+In `OP-PAY` and `OP-REFUND-RESCUE`, a transaction whose settings UTxO does not carry an
+inline settings datum, or whose settings `releaseFee` or `sweepFee` exceeds the
+corresponding fallback value, MUST fail. (OPEN-08)
+Rationale (source, rule 8): the fallback values are the ceiling of the fees.
+
 ### 6.7 Pay validation
 
 #### R-PAY-01 {#R-PAY-01}
 `E.amount` MUST be non-negative in every asset and MUST NOT exceed the balance in any
-asset.
+asset. `E.amount` MUST be in canonical form: policies strictly ascending, each with at
+least one asset; asset names strictly ascending within their policy; no quantity equal
+to 0.
 
 #### R-PAY-02 {#R-PAY-02}
 `E.merchantAddr` MUST be well formed ([DEF-WELL-FORMED](#DEF-WELL-FORMED)).
@@ -637,8 +657,9 @@ source states that a finished escrow admits no further operations; whether a lat
 at a used escrow address can be released again is OPEN-15. Any UTxO that arrives
 afterwards (a mistaken deposit, a UTxO left out of the spend, a deposit to an expired
 escrow) is unprotected: any party can take it, or it becomes stuck. Residual UTxOs left at
-the original instrument by a `Pay` remain recoverable by the owner with depth 2, which is
-still secret.
+the original instrument by a `Pay` remain recoverable by the owner with depth 2 once the
+escrow of that `Pay` is finished, because that depth-2 link is also the owner's link for
+refunding the escrow.
 
 #### R-OFF-07 {#R-OFF-07}
 A terminal building `OP-PAY` MUST include every UTxO at the instrument or successor
@@ -654,7 +675,7 @@ The owner MUST monitor its instruments, escrows and successors and MUST notify e
 `OP-PAY`. Subject to [R-OFF-01](#R-OFF-01), the owner MUST automatically refund escrows
 created by an `OP-PAY` that it does not recognize when they hold ADA or known tokens (dust
 of unknown tokens is ignored), and MUST recover with depth 2 the UTxOs that a `Pay` left
-out. The owner MUST warn when an instrument holds more than one UTxO, holds a value near
+out, only after the escrow created by that `Pay` is refunded or released. The owner MUST warn when an instrument holds more than one UTxO, holds a value near
 `maxValueSize`, or holds tokens without a price or with little data.
 
 ### 8.6 Decoy escrows
@@ -714,6 +735,11 @@ Rationale (source, purchase cycle step 1): [INV-09](#INV-09) then applies to the
 #### R-OFF-14 {#R-OFF-14}
 The operator MUST NOT configure settings fees above the fallback values. (OPEN-08)
 
+#### R-OFF-17 {#R-OFF-17}
+The operator MUST apply a pending settings change promptly after its apply time; until
+then `OP-PAY` and `OP-REFUND-RESCUE` use the current settings values
+([R-SET-03](#R-SET-03)).
+
 ### 8.9 Deployment integrity
 
 #### R-OFF-06 {#R-OFF-06}
@@ -761,7 +787,8 @@ Values: OPEN-07.
 - The validator is not upgradable. An instrument and all its successors and escrows are
   bound to the validator script that derived them. Migration is an `OP-PAY` to the owner,
   which waits `creditWindow` and pays `releaseFee`, followed by funding a new instrument.
-- The meaning and validation of `Instrument.ver` are OPEN-02.
+- `Instrument.ver` is only hashed into the address (OPEN-02); its meaning is defined
+  off-chain.
 - Changes to this document follow [Editing Rules](#11-editing-rules).
 
 ## 11. Editing Rules
@@ -837,25 +864,27 @@ ones, with its section.
 | Version | Date | Change |
 |---|---|---|
 | 0.0.1 | 2026-12-12 | First version |
+| 0.0.2 | 2026-12-12 | Resolved OPEN-01, OPEN-02, OPEN-03, OPEN-05, OPEN-08, OPEN-09, OPEN-10, OPEN-11, OPEN-12, OPEN-13 and OPEN-14, as implemented by the validator in `on-chain/`. No anchor added, modified or deprecated. |
+| 0.0.3 | 2026-12-13 | Added [R-INP-03](#R-INP-03), [R-SET-05](#R-SET-05) and [R-OFF-17](#R-OFF-17). Modified [DEF-LINK](#DEF-LINK), [DEF-BEFORE](#DEF-BEFORE), [DEF-AFTER](#DEF-AFTER), [PARAM-FALLBACK-SWEEP-FEE](#PARAM-FALLBACK-SWEEP-FEE), [OP-PAY](#OP-PAY), [OP-REFUND-RESCUE](#OP-REFUND-RESCUE), [OP-REFUND-ESCROW-THIRD](#OP-REFUND-ESCROW-THIRD), [R-LINK-01](#R-LINK-01), [R-PAY-01](#R-PAY-01), [R-SET-03](#R-SET-03) and [R-OFF-16](#R-OFF-16), so that the anchored text states what the 0.0.2 resolutions decided. Resolved OPEN-06. Clarified the resolutions of OPEN-01, OPEN-05, OPEN-08 and OPEN-11. No anchor deprecated. |
 
 ## Open Issues
 
 | ID | Issue |
 |---|---|
-| OPEN-01 | Exact `Data` encodings: constructor indices, redeemer layout per operation, time units of windows and bounds, representation of `amount` and addresses. |
-| OPEN-02 | Meaning and on-chain validation of `ver` and `netId`. |
-| OPEN-03 | Required byte length of a link and whether the validator enforces it. |
+| OPEN-01 | Exact `Data` encodings: constructor indices, redeemer layout per operation, time units of windows and bounds, representation of `amount` and addresses. RESOLVED in 0.0.2 by [DEF-INSTRUMENT-PARAMS](#DEF-INSTRUMENT-PARAMS), [DEF-ESCROW-PARAMS](#DEF-ESCROW-PARAMS) and [R-ADDR-02](#R-ADDR-02): `P` is `Instrument` = constructor 0 or `Escrow` = constructor 1, each wrapping a record with the fields in table order; the redeemer has one constructor per operation and authorization (`OP-PAY` {P, y, E} = 0, `OP-REFUND-OWNER` {P, y} = 1, `OP-REFUND-RESCUE` {P, y} = 2, owner escrow refund {E, y} = 3, merchant escrow refund {E} = 4, where 3 and 4 serve both `OP-REFUND-ESCROW-EARLY` and `OP-REFUND-ESCROW-LATE` and the validity range selects which applies (clarified in 0.0.3), `OP-REFUND-ESCROW-THIRD` {E} = 5, `OP-RELEASE` {E} = 6); times and windows are POSIX milliseconds; `amount` is a map from policy id to a map from asset name to quantity, with ADA under the empty policy and asset name; addresses use the Plutus `Address` type. |
+| OPEN-02 | Meaning and on-chain validation of `ver` and `netId`. RESOLVED in 0.0.2 by [DEF-INSTRUMENT-PARAMS](#DEF-INSTRUMENT-PARAMS): `ver` and `netId` are only hashed into the address; the validator does not check them. |
+| OPEN-03 | Required byte length of a link and whether the validator enforces it. RESOLVED in 0.0.2 by [R-LINK-01](#R-LINK-01): a link is exactly 32 bytes and the validator enforces it. |
 | OPEN-04 | Behavior when a chain is exhausted. |
-| OPEN-05 | Settings datum layout, the pending-change field used by R-SET-03, and the pinned contracts-library version. |
-| OPEN-06 | Initial `sweepFee` value, and therefore `PARAM-FALLBACK-SWEEP-FEE`. The source's "twice the initial fees" with a 2 ADA fallback implies an initial `releaseFee` of 1 ADA; confirm. |
+| OPEN-05 | Settings datum layout, the pending-change field used by R-SET-03, and the pinned contracts-library version. RESOLVED in 0.0.2 by [DEF-SETTINGS](#DEF-SETTINGS) and [R-SET-03](#R-SET-03): the settings UTxO carries the inline `SettingsDatum {current, next, next_apply}` of contracts-library-aiken v0.2.0; `current` is `{treasury: Address, release_fee: Int, sweep_fee: Int}`; the pending change is `next_apply` (POSIX milliseconds); `current` applies until the change is applied ([R-SET-03](#R-SET-03), clarified in 0.0.3). |
+| OPEN-06 | Initial `sweepFee` value, and therefore `PARAM-FALLBACK-SWEEP-FEE`. The source's "twice the initial fees" with a 2 ADA fallback implies an initial `releaseFee` of 1 ADA; confirm. RESOLVED in 0.0.3 by [PARAM-FALLBACK-SWEEP-FEE](#PARAM-FALLBACK-SWEEP-FEE): the initial `sweepFee` is 1 ADA and the fallback `sweepFee` is 2 ADA. |
 | OPEN-07 | Test vector values (to be generated by the compiled validator). |
-| OPEN-08 | Whether the validator enforces settings fees ≤ fallback values, or relies on R-OFF-14 and INV-08 only. |
-| OPEN-09 | Whether `OP-REFUND-RESCUE` applies R-PAY-04/05 to the fee source's `treasuryAddr`. |
-| OPEN-10 | Whether a required merchant or treasury output must be unique or only must exist. |
-| OPEN-11 | Whether a `sweepFee` of 0 still requires a treasury output. |
-| OPEN-12 | Meaning of "at most one exact match" of the settings asset: number of reference inputs, token quantity, or both. |
-| OPEN-13 | Whether withdraw-zero requires a withdrawal amount of exactly 0. |
-| OPEN-14 | Whether validity bounds are compared as inclusive or exclusive (the ledger's upper bound is exclusive). |
+| OPEN-08 | Whether the validator enforces settings fees ≤ fallback values, or relies on R-OFF-14 and INV-08 only. RESOLVED in 0.0.2 by [DEF-FEE-SOURCE](#DEF-FEE-SOURCE), stated in [R-SET-05](#R-SET-05) in 0.0.3: the validator enforces it; settings fees above the fallback values make the transaction fail. |
+| OPEN-09 | Whether `OP-REFUND-RESCUE` applies R-PAY-04/05 to the fee source's `treasuryAddr`. RESOLVED in 0.0.2 by [OP-REFUND-RESCUE](#OP-REFUND-RESCUE): yes, the same checks as `OP-PAY` apply to the fee source. |
+| OPEN-10 | Whether a required merchant or treasury output must be unique or only must exist. RESOLVED in 0.0.2 by [R-OUT-04](#R-OUT-04): the output only must exist; the marker keeps it from settling two debts. |
+| OPEN-11 | Whether a `sweepFee` of 0 still requires a treasury output. RESOLVED in 0.0.2 by [R-PAY-04](#R-PAY-04), stated in [OP-REFUND-RESCUE](#OP-REFUND-RESCUE) and [OP-REFUND-ESCROW-THIRD](#OP-REFUND-ESCROW-THIRD) in 0.0.3: a `sweepFee` of 0 requires no treasury output. |
+| OPEN-12 | Meaning of "at most one exact match" of the settings asset: number of reference inputs, token quantity, or both. RESOLVED in 0.0.2 by [R-SET-01](#R-SET-01): it counts reference inputs holding any positive quantity of the settings asset; more than one fails. |
+| OPEN-13 | Whether withdraw-zero requires a withdrawal amount of exactly 0. RESOLVED in 0.0.2 by [R-AUTH-01](#R-AUTH-01): any withdrawal amount is accepted. |
+| OPEN-14 | Whether validity bounds are compared as inclusive or exclusive (the ledger's upper bound is exclusive). RESOLVED in 0.0.2 by [DEF-BEFORE](#DEF-BEFORE) and [DEF-AFTER](#DEF-AFTER): the bound values are compared as presented, regardless of their inclusive flag. |
 | OPEN-15 | Whether a UTxO arriving later at a used escrow address can be released to the merchant again, or only taken by any party or stuck as the source states. |
 
 ## Anchor Index
@@ -917,6 +946,7 @@ ones, with its section.
 | [R-GEN-04](#R-GEN-04) | Validator Rules |
 | [R-INP-01](#R-INP-01) | Validator Rules |
 | [R-INP-02](#R-INP-02) | Validator Rules |
+| [R-INP-03](#R-INP-03) | Validator Rules |
 | [R-OUT-01](#R-OUT-01) | Validator Rules |
 | [R-OUT-02](#R-OUT-02) | Validator Rules |
 | [R-OUT-03](#R-OUT-03) | Validator Rules |
@@ -930,6 +960,7 @@ ones, with its section.
 | [R-SET-02](#R-SET-02) | Validator Rules |
 | [R-SET-03](#R-SET-03) | Validator Rules |
 | [R-SET-04](#R-SET-04) | Validator Rules |
+| [R-SET-05](#R-SET-05) | Validator Rules |
 | [R-PAY-01](#R-PAY-01) | Validator Rules |
 | [R-PAY-02](#R-PAY-02) | Validator Rules |
 | [R-PAY-03](#R-PAY-03) | Validator Rules |
@@ -968,6 +999,7 @@ ones, with its section.
 | [R-OFF-14](#R-OFF-14) | Security Considerations |
 | [R-OFF-15](#R-OFF-15) | Security Considerations |
 | [R-OFF-16](#R-OFF-16) | Security Considerations |
+| [R-OFF-17](#R-OFF-17) | Security Considerations |
 | [R-VEC-01](#R-VEC-01) | Test Vectors |
 | [R-EDIT-01](#R-EDIT-01) | Editing Rules |
 | [R-EDIT-02](#R-EDIT-02) | Editing Rules |

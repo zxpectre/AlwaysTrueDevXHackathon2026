@@ -56,17 +56,28 @@ up:
 down:
     @just -f devnet/Justfile clean
 
-# Show the loaded blueprint and whether the env is ready for txs.
-status:
-    @just -f off-chain/Justfile dev
+# GCQL dev CLI. Example: just gcql status · just gcql pay last 5 · just gcql help
+[positional-arguments]
+gcql *args:
+    @just -f off-chain/Justfile cli "$@"
 
-# Create a gift card. Example: just create MyGift 10000000
-create token lovelace:
-    @just -f off-chain/Justfile create {{token}} {{lovelace}}
+# Wallets, deployment checks, instruments and open escrows.
+status *args:
+    @just -f off-chain/Justfile cli status {{args}}
 
-# Redeem the gift locked at <address> (printed by `just create`).
-redeem address:
-    @just -f off-chain/Justfile redeem {{address}}
+# Deploy the settings asset and the reference scripts on the current network.
+deploy *args:
+    @just -f off-chain/Justfile cli deploy {{args}}
+
+# Guided scenarios for an audience. Example: just demo happy --auto · just demo all --step
+[positional-arguments]
+demo *args:
+    @just -f off-chain/Justfile demo "$@"
+
+# End-to-end tests on the running devnet (or GCQL_E2E_NETWORK=preview|preprod).
+test-e2e:
+    @echo '{{BOLD + CYAN}}▶ off-chain · end-to-end · Evolution SDK{{NORMAL}}'
+    @just -f off-chain/Justfile test-e2e
 
 # GameChanger wallet CLI (Preprod). Example: just gc create MyGift 10
 [positional-arguments]

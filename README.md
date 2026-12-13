@@ -31,14 +31,16 @@ just clean    # Remove build artifacts
 # Yaci (devnet local)
 just up                          # levanta Yaci y escribe INDEXER_URL en .env (Ctrl-C para parar)
 just build                       # en otra terminal
-just create MyGift 10000000      # MNEMONIC en off-chain/.env.local
-just redeem <address>
+just gcql topup                  # faucet → owner, merchant, operator, third party
+just deploy                      # settings + reference scripts
+just demo happy --auto           # escenario guiado (ver: just demo)
+just test-e2e                    # todas las operaciones como transacciones reales
 just down                        # apaga Yaci y limpia .env → vuelve a Preview
 
 # Preview (Demeter)
 just down                        # asegura INDEXER_URL vacío
-# off-chain/.env.local: DEMETER_API_KEY (Preview) + MNEMONIC con tADA
-just status / just create … / just redeem …
+# .env: DEMETER_API_KEY (Preview) + MNEMONIC con tADA en la cuenta 0
+just status / just gcql help / just demo all --step
 
 # Wallet GameChanger (solo Preprod, no usa Yaci ni Preview)
 just gc help | just gc wallet | just gc create MyGift 10 | just gc redeem
@@ -61,7 +63,7 @@ just test-on-chain
 
 ## Off-chain: Evolution SDK
 
-The `off-chain/` directory contains the transaction building and submission logic written in TypeScript.
+The `off-chain/` directory contains the TypeScript integration library (browser and Node.js), the dev CLI and the demo scenarios. See [`off-chain/README.md`](off-chain/README.md).
 
 ```bash
 just build-off-chain

@@ -19,6 +19,8 @@ component's full license text is available in its own distribution and repositor
 | Component | Use | License | Copyright |
 |---|---|---|---|
 | [contracts-library](https://github.com/input-output-hk/contracts-library) | Settings contract used by the protocol. | Apache-2.0 | Copyright 2026 Input Output (Hong Kong) Ltd. |
+| [contracts-library-aiken](https://github.com/input-output-hk/contracts-library-aiken) v0.2.0 | Settings datum type compiled into the validator. | Apache-2.0 | Copyright 2026 Input Output (Hong Kong) Ltd. |
+| [Aiken fuzz](https://github.com/aiken-lang/fuzz) v3.0.0 | Property-test generators (tests only; not distributed). | Apache-2.0 | Copyright 2024 aiken-lang |
 | [Aiken stdlib](https://github.com/aiken-lang/stdlib) v4.0.0 | Standard library compiled into the validators. | Apache-2.0 | Copyright 2022 Lucas Rosa |
 | [Aiken](https://github.com/aiken-lang/aiken) v1.1.24 | Validator compiler and test runner (tool; not distributed). | Apache-2.0 | Copyright 2016-2022 Louis Pilfold; 2022-2024 Cardano Foundation; 2024-present PRAGMA |
 

@@ -1,7 +1,7 @@
 {
   "name": "AlwaysTrueDevXHackathon2026-off-chain",
   "version": "0.0.0",
-  "description": "Off-chain GiftCard bindings for AlwaysTrueDevXHackathon2026 (Evolution SDK) — importable as a library",
+  "description": "GCQL-2026 off-chain library (Evolution SDK): transaction builders, protocol rules, owner monitor and dev CLI; browser and Node.js ready",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
@@ -24,14 +24,18 @@
     "prebuild": "npm run bundle-blueprint",
     "build": "tsc",
     "pretypecheck": "npm run bundle-blueprint",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc -p tsconfig.test.json",
     "prestart": "npm run bundle-blueprint",
-    "start": "tsx src/cli.ts",
+    "start": "tsx src/cli/main.ts",
     "pretest": "npm run bundle-blueprint",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run",
+    "pretest:e2e": "npm run bundle-blueprint",
+    "test:e2e": "vitest run -c vitest.e2e.config.ts"
   },
   "dependencies": {
-    "@evolution-sdk/evolution": "^0.5.12",
+    "@evolution-sdk/aiken-uplc": "2.0.19",
+    "@evolution-sdk/evolution": "0.5.19",
+    "@noble/hashes": "^2.2.0",
     "dotenv": "^16.4.0"
   },
   "devDependencies": {

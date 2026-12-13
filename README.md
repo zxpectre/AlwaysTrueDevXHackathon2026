@@ -10,6 +10,9 @@ GC Card is a decentralized web3 debit card and vault system designed for quantum
 
 <p><a href="https://gccard.netlify.app/"><strong>Take the Quantum Leap →</strong></a></p>
 
+[Hackathon Pitch Deck →](pitch-deck.pdf)
+
+
 Card payments should not require surrendering custody, even for refunds. GC Card keeps funds under owner control, authorizes them with hash-based cryptography, and gives the owner time to recover unrecognized merchant payments before they are collected.
 
 - **Hash-protected balances.** Card balances, escrows and successor vaults are authorized by S/Key-style hash chains (BLAKE2b), not by elliptic-curve signatures.

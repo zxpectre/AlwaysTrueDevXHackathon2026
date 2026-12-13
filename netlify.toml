@@ -8,6 +8,9 @@
 
 [build.environment]
   NODE_VERSION = "22"
+  # CARDANO_NETWORK is a public network name (e.g. preprod), not a secret: it
+  # appears in source and in config.js by design. Keys stay scanned.
+  SECRETS_SCAN_OMIT_KEYS = "CARDANO_NETWORK"
 
 [[redirects]]
   from = "/api/chain/*"

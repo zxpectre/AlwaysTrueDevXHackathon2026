@@ -11,9 +11,11 @@
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run"
   },
+  "packageManager": "pnpm@11.28.13",
   "dependencies": {
     "@evolution-sdk/aiken-uplc": "^2.0.19",
     "@evolution-sdk/evolution": "^0.5.19",
+    "@gamechanger-finance/gc": "1.2.6",
     "@noble/hashes": "^2.4.0",
     "@scure/bip39": "^2.4.0",
     "gcql": "file:../off-chain",

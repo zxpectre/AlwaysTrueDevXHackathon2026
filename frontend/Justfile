@@ -1,12 +1,12 @@
 # Web app (Vite + React + TypeScript): owner cards and merchant terminal.
 # Part of AlwaysTrueDevXHackathon2026
 #
-# The network comes from CARDANO_NETWORK (environment, then frontend/.env),
-# preprod by default. `dev` serves the app with the read-only indexer proxy
+# The app runs on Preprod (GameChanger Wallet builds, signs and submits every
+# transaction). `dev` serves the app with the read-only indexer proxy
 # mounted at /.netlify/functions/chain; see .env.example.
 
 _install:
-    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then pnpm install --frozen-lockfile --reporter=silent; fi
 
 # The protocol library the app consumes (../off-chain/dist).
 _lib:
@@ -15,23 +15,18 @@ _lib:
 # Serve the app with hot reload (http://localhost:5173/app/).
 dev: _lib _install
     @node build-config.mjs
-    @npx vite --port 5173
-
-# Serve the app against the local Yaci devnet (just up; just deploy), with its test accounts as wallets.
-dev-devnet: _lib _install
-    @CARDANO_NETWORK=devnet node build-config.mjs
-    @CARDANO_NETWORK=devnet npx vite --port 5173
+    @pnpm exec vite --port 5173
 
 # Static site in dist/ (config.js and the deployment record included).
 build: _lib _install
     @node build-config.mjs
-    @npx tsc --noEmit -p .
-    @npx vite build
+    @pnpm exec tsc --noEmit -p .
+    @pnpm exec vite build
 
 # Type-check and run the unit, component and deploy tests.
 test: _lib _install
-    @npx tsc --noEmit -p .
-    @npx vitest run
+    @pnpm exec tsc --noEmit -p .
+    @pnpm exec vitest run
 
 clean:
     rm -rf dist node_modules public/app/config.js public/app/deployment.*.json

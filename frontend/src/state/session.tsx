@@ -1,7 +1,11 @@
 // The runtime session (never persisted in clear): the network connection,
-// the external wallets authorized in this tab, the master secrets opened from
-// the vault, the latest chain scans and the owner/merchant monitor.
-import { type HashChain, type Hex, type InstrumentParams, newScanCache, type ScanCache } from "gcql";
+// the master secrets opened from the vault, the latest chain scans, the
+// owner/merchant monitor and GameChanger Wallet runs. Wallets are linked to a
+// role by the `connect` intent; every transaction is an intent the wallet
+// builds, signs and submits. A run is persisted before the wallet opens and
+// its result, an untrusted callback, is validated and correlated before
+// anything is recorded; the chain monitor confirms what it reports.
+import { escrowAddress, type HashChain, type Hex, type InstrumentParams, newScanCache, outRefOf, type ScanCache, toBech32 } from "gcql";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 import { MONITOR_INTERVAL_MS, networkIdOf, storagePrefix } from "../config";
@@ -9,29 +13,36 @@ import { ada, formatTime } from "../domain/money";
 import { KeyValueDb } from "../domain/storage";
 import { walletChainAsync } from "../domain/secret";
 import { afterFailure, isLocked, type Lockout, NO_LOCKOUT, openWithPasscode, openWithPrf, type SealedSecret, evaluatePrf } from "../domain/vault";
+import type { PlanContext } from "../gc/plan";
+import { checkResult, type GcRun, pendingRun, type Role } from "../gc/returns";
+import { decodeResult, handOver, intentUrl, listenForResults, returnUrl, takeResult } from "../gc/transport";
 import { confirmedActivity, dueNotices, paymentChanges, scanWallet, type WalletScan } from "../services/monitor";
 import { type NetworkSession, openNetwork, ServiceUnavailable } from "../services/network";
-import { baseParams, userError } from "../services/ops";
-import { findProvider } from "../wallet/registry";
-import { type ConnectedWallet, WalletError, type WalletProvider } from "../wallet/types";
-import type { ActivityType, CardWallet } from "./model";
+import { baseParams, connectWallet, type Prepared, userError } from "../services/ops";
+import type { CardWallet } from "./model";
 import { useStore } from "./store";
 
+export type { Role };
 export type NetStatus = { kind: "loading" } | { kind: "ready"; session: NetworkSession } | { kind: "unavailable"; reason: string } | { kind: "offline" };
-export type Role = "funding" | "payout";
 
 /** An opened wallet: its secret-derived chain, base parameters and what its scans keep. */
 export type OpenWallet = { readonly chain: HashChain; readonly base: InstrumentParams; readonly cache: ScanCache };
 
+/** The run being launched: its wallet URL lives only in memory (it carries the intent's arguments). */
+export type ActiveLaunch = { readonly runId: string; readonly url: string };
+
+/** An unanswered run is reconciled against the chain this long after it expires. */
+const RUN_GRACE_MS = 5 * 60_000;
+
 type Session = {
   readonly net: NetStatus;
-  readonly external: Partial<Record<Role, ConnectedWallet>>;
   readonly scans: Readonly<Record<string, WalletScan>>;
   readonly toast?: string;
+  /** The run waiting for the user to open GameChanger Wallet, or for its result. */
+  readonly active?: ActiveLaunch;
+  /** This tab only received a result for another GC Card tab: it can be closed. */
+  readonly handedOver: boolean;
   showToast(message: string): void;
-  connect(role: Role, provider: WalletProvider): Promise<ConnectedWallet>;
-  /** The connected wallet of `role`, reconnecting the remembered one if needed. */
-  walletFor(role: Role): Promise<ConnectedWallet | undefined>;
   vault: KeyValueDb;
   opened(walletId: string): OpenWallet | undefined;
   /** Decrypt a wallet's secret with its passcode (or PRF when `passcode` is undefined), applying the lockout. */
@@ -44,22 +55,26 @@ type Session = {
   refresh(walletId?: string): Promise<void>;
   /** Follow only the merchant payments and this device's transactions. */
   refreshPayments(): Promise<void>;
+  /** Link GameChanger Wallet to `roles` (the `connect` intent). */
+  linkWallet(roles: readonly Role[]): Promise<GcRun | undefined>;
   /**
-   * Run a transaction paid by the wallet of `meta.role`: record it and report
-   * errors in one line. Without a connected wallet, `onNoWallet` runs (default:
-   * a "connect your wallet" message). Returns the tx hash or undefined.
+   * Prepare an action for the wallet linked to `role` and persist its run;
+   * the launch sheet then opens GameChanger Wallet. Without a linked wallet,
+   * `onNoWallet` runs (default: a "connect your wallet" message). Errors are
+   * reported in one line.
    */
-  runTx(meta: TxMeta, submit: (s: NetworkSession, wallet: ConnectedWallet) => Promise<Hex>, onNoWallet?: () => void): Promise<Hex | undefined>;
+  launch(role: Role, prepare: (s: NetworkSession, ctx: PlanContext) => Prepared | Promise<Prepared>, onNoWallet?: () => void): Promise<GcRun | undefined>;
+  /** Stop waiting for a run (the chain still decides whether its transaction landed). */
+  dismissRun(runId: string): void;
 };
-
-export type TxMeta = { role: Role; type: ActivityType; amount: bigint; walletId?: string; card?: number; counterparty?: string };
 
 const SessionContext = createContext<Session | undefined>(undefined);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const { config, state, dispatch, t, lang } = useStore();
   const [net, setNet] = useState<NetStatus>({ kind: "loading" });
-  const [external, setExternal] = useState<Partial<Record<Role, ConnectedWallet>>>({});
+  const [active, setActive] = useState<ActiveLaunch>();
+  const [handedOver, setHandedOver] = useState(false);
   const [scans, setScans] = useState<Record<string, WalletScan>>({});
   const [toast, setToast] = useState<string>();
   const [openWallets, setOpenWallets] = useState<Record<string, OpenWallet>>({});
@@ -85,27 +100,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setToast(message);
     window.setTimeout(() => setToast((current) => (current === message ? undefined : current)), 4_000);
   }, []);
-
-  const connect = useCallback(
-    async (role: Role, provider: WalletProvider) => {
-      if (net.kind !== "ready") throw new WalletError("unavailable", "network not ready");
-      const wallet = await provider.connect(net.session.read, net.session.networkId);
-      setExternal((e) => ({ ...e, [role]: wallet }));
-      dispatch({ type: "external", role, wallet: { providerId: wallet.providerId, name: wallet.name, address: wallet.address } });
-      return wallet;
-    },
-    [net, dispatch],
-  );
-
-  const walletFor = useCallback(
-    async (role: Role) => {
-      if (external[role]) return external[role];
-      const ref = stateRef.current[role];
-      const provider = ref && findProvider(config.network, ref.providerId);
-      return provider ? connect(role, provider).catch(() => undefined) : undefined;
-    },
-    [external, connect, config.network],
-  );
 
   const adopt = useCallback(
     async (wallet: CardWallet, secret: Hex, derived?: HashChain) => {
@@ -236,36 +230,196 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     for (const w of stateRef.current.wallets) if (openedIds.split(",").includes(w.id)) void scan(w);
   }, [openedIds, scan]);
 
-  const runTx = useCallback<Session["runTx"]>(
-    async (meta, submit, onNoWallet) => {
+  const report = useCallback(
+    (what: string, error: unknown) => {
+      showToast(t(userError(error)));
+      dispatch({ type: "log", at: Date.now(), message: `${what}: ${error instanceof Error ? error.message : String(error)}` });
+    },
+    [showToast, t, dispatch],
+  );
+
+  /** Persist the run, then keep its wallet URL in memory for the launch sheet. */
+  const start = useCallback(
+    async (prepared: Prepared, runId: string, wallet: string | undefined): Promise<GcRun | undefined> => {
+      const now = Date.now();
+      const pending = pendingRun(stateRef.current.runs, prepared.key, now);
+      if (pending) {
+        showToast(t("gc.pending"));
+        if (active?.runId !== pending.runId) setActive(undefined);
+        return undefined;
+      }
+      const url = await intentUrl(prepared.script, returnUrl());
+      const run: GcRun = { runId, intent: prepared.intent, key: prepared.key, ...(wallet ? { wallet } : {}), createdAt: now, expiresAt: prepared.expiresAt, status: "launched", effect: prepared.effect };
+      dispatch({ type: "run/add", run });
+      setActive({ runId, url });
+      return run;
+    },
+    [active, dispatch, showToast, t],
+  );
+
+  const linkWallet = useCallback<Session["linkWallet"]>(
+    async (roles) => {
+      const runId = crypto.randomUUID();
+      try {
+        return await start(connectWallet(runId, roles, Date.now()), runId, undefined);
+      } catch (error) {
+        report("connect", error);
+        return undefined;
+      }
+    },
+    [start, report],
+  );
+
+  const launch = useCallback<Session["launch"]>(
+    async (role, prepare, onNoWallet) => {
       if (net.kind !== "ready") {
         showToast(t("service.offline"));
         return undefined;
       }
-      const wallet = await walletFor(meta.role);
+      const wallet = stateRef.current[role];
       if (!wallet) {
         if (onNoWallet) onNoWallet();
         else showToast(t("connect.title"));
         return undefined;
       }
+      const runId = crypto.randomUUID();
+      const s = net.session;
       try {
-        const txHash = await submit(net.session, wallet);
-        dispatch({ type: "activity/add", activity: { txHash, type: meta.type, amount: meta.amount, at: Date.now(), status: "submitted", ...(meta.walletId ? { walletId: meta.walletId } : {}), ...(meta.card ? { card: meta.card } : {}), ...(meta.counterparty ? { counterparty: meta.counterparty } : {}) } });
-        showToast(t("status.submitted"));
-        return txHash;
+        const prepared = await prepare(s, { gc: s.gc, timing: s.slotTiming, now: BigInt(Date.now()), wallet: wallet.address, runId });
+        return await start(prepared, runId, wallet.address);
       } catch (error) {
-        const key = userError(error);
-        showToast(t(key, { network: config.network }));
-        dispatch({ type: "log", at: Date.now(), message: `${meta.type}: ${error instanceof Error ? error.message : String(error)}` });
+        report(role, error);
         return undefined;
       }
     },
-    [net, walletFor, dispatch, showToast, t, config.network],
+    [net, start, report, showToast, t],
   );
 
+  const dismissRun = useCallback(
+    (runId: string) => {
+      const run = stateRef.current.runs.find((r) => r.runId === runId);
+      if (run?.status === "launched") dispatch({ type: "run/update", runId, patch: { status: "dismissed" } });
+      setActive((a) => (a?.runId === runId ? undefined : a));
+    },
+    [dispatch],
+  );
+
+  /**
+   * Apply a wallet result. Resolves true when it belongs to a run of this tab
+   * (applied now or already), false when it is not ours or unreadable.
+   */
+  const applyResult = useCallback(
+    async (raw: string, announce: boolean): Promise<boolean> => {
+      let decoded: unknown;
+      try {
+        decoded = await decodeResult(raw);
+      } catch {
+        if (announce) showToast(t("gc.noResult"));
+        return false;
+      }
+      const verdict = checkResult(decoded, stateRef.current.runs);
+      const at = Date.now();
+      switch (verdict.kind) {
+        case "ignored":
+          if (verdict.reason === "duplicate") return true;
+          if (announce) showToast(t("gc.noResult"));
+          dispatch({ type: "log", at, message: `wallet result ignored: ${verdict.reason}` });
+          return false;
+        case "connected": {
+          const { run } = verdict;
+          if (run.effect.kind === "connect") for (const role of run.effect.roles) dispatch({ type: "linked", role, wallet: { address: verdict.address, paymentKeyHash: verdict.paymentKeyHash, connectedAt: at } });
+          dispatch({ type: "run/update", runId: run.runId, patch: { status: "done" } });
+          showToast(t("gc.linked"));
+          break;
+        }
+        case "failed": {
+          const { run } = verdict;
+          dispatch({ type: "run/update", runId: run.runId, patch: { status: "failed", error: verdict.message, ...(verdict.txHash ? { txHash: verdict.txHash } : {}) } });
+          report(run.intent, new Error(verdict.message));
+          break;
+        }
+        case "submitted": {
+          const { run, txHash } = verdict;
+          dispatch({ type: "run/update", runId: run.runId, patch: { status: "done", txHash } });
+          const e = run.effect;
+          if (e.kind === "activity") {
+            dispatch({ type: "activity/add", activity: { txHash, type: e.type, amount: e.amount, at, status: "submitted", ...(e.walletId ? { walletId: e.walletId } : {}), ...(e.card ? { card: e.card } : {}) } });
+            if (e.payment) dispatch({ type: "payment/add", payment: { txHash, readId: e.payment.readId, escrow: e.payment.escrow, escrowRef: { txHash, outputIndex: verdict.indexMap.protocol! }, status: "sent", submittedAt: at } });
+            // The payment is closed when the chain shows it; until then it only records the closing transaction.
+            if (e.closes) dispatch({ type: "payment/update", txHash: e.closes, patch: { closingTx: txHash } });
+          }
+          showToast(t("status.submitted"));
+          break;
+        }
+      }
+      setActive((a) => (a?.runId === verdict.run.runId ? undefined : a));
+      return true;
+    },
+    [dispatch, report, showToast, t],
+  );
+
+  // A result in this page's URL: hand it to the GC Card tab that launched the
+  // run (this tab then closes), or apply it here. Then listen for results
+  // that land in other tabs.
+  const applyRef = useRef(applyResult);
+  applyRef.current = applyResult;
+  useEffect(() => {
+    let stop = () => undefined as void;
+    let cancelled = false;
+    void (async () => {
+      const raw = takeResult();
+      if (raw !== undefined) {
+        if (await handOver(raw)) {
+          setHandedOver(true);
+          window.close();
+          return;
+        }
+        await applyRef.current(raw, true);
+      }
+      if (!cancelled) stop = listenForResults((r) => applyRef.current(r, false));
+    })();
+    return () => {
+      cancelled = true;
+      stop();
+    };
+  }, []);
+
+  /**
+   * Runs that never reported back: a Pay is found by its escrow address (the
+   * charge is recorded from the chain); any other run is closed as unanswered
+   * and the scans show what the chain holds.
+   */
+  const reconcileRuns = useCallback(async () => {
+    if (net.kind !== "ready") return;
+    const s = net.session;
+    const now = Date.now();
+    for (const run of stateRef.current.runs) {
+      if (run.status !== "launched" || run.expiresAt + RUN_GRACE_MS > now) continue;
+      const e = run.effect;
+      if (e.kind === "activity" && e.payment) {
+        const utxo = (await s.reader.escrowUtxos(e.payment.escrow).catch(() => [])).at(0);
+        if (utxo) {
+          const ref = outRefOf(utxo);
+          dispatch({ type: "payment/add", payment: { txHash: ref.txHash, readId: e.payment.readId, escrow: e.payment.escrow, escrowRef: ref, status: "sent", submittedAt: now } });
+          dispatch({ type: "run/update", runId: run.runId, patch: { status: "done", txHash: ref.txHash } });
+          dispatch({ type: "log", at: now, message: `charge recovered from the chain at ${toBech32(escrowAddress(s.reader.scriptHash, e.payment.escrow), 0)}` });
+          continue;
+        }
+      }
+      dispatch({ type: "run/update", runId: run.runId, patch: { status: "failed", error: "no result from the wallet" } });
+    }
+  }, [net, dispatch]);
+
+  useEffect(() => {
+    if (net.kind !== "ready") return;
+    void reconcileRuns();
+    const id = window.setInterval(() => void reconcileRuns(), MONITOR_INTERVAL_MS);
+    return () => window.clearInterval(id);
+  }, [net, reconcileRuns]);
+
   const value = useMemo<Session>(
-    () => ({ net, external, scans, ...(toast ? { toast } : {}), showToast, connect, walletFor, vault, opened, openSecret, unlock, adopt, refresh, refreshPayments, runTx }),
-    [net, external, scans, toast, showToast, connect, walletFor, vault, opened, openSecret, unlock, adopt, refresh, refreshPayments, runTx],
+    () => ({ net, scans, ...(toast ? { toast } : {}), ...(active ? { active } : {}), handedOver, showToast, vault, opened, openSecret, unlock, adopt, refresh, refreshPayments, linkWallet, launch, dismissRun }),
+    [net, scans, toast, active, handedOver, showToast, vault, opened, openSecret, unlock, adopt, refresh, refreshPayments, linkWallet, launch, dismissRun],
   );
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

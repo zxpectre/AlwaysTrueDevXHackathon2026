@@ -1,7 +1,6 @@
 // The merchant's terminal: price → escrowed amount, card acceptance (R-OFF-12)
 // and the status of its own payments (R-OFF-01, §8.4).
 import {
-  canonical,
   checkTerminalInstrument,
   confirmationsOf,
   escrowOutcome,
@@ -9,7 +8,6 @@ import {
   type FeeSettings,
   fromAssets,
   type InstrumentParams,
-  lovelace,
   lovelaceOf,
   NEAR_MAX_VALUE_SIZE,
   valueSize,
@@ -31,8 +29,11 @@ export type RefusalReason = "balance" | "split" | "tokens" | "window" | "network
 
 export type CardCheck = { ok: true; params: InstrumentParams } | { ok: false; reason: RefusalReason };
 
-/** The fees the next Pay records (settings or fallback, DEF-FEE-SOURCE). */
-export const currentFees = async (s: NetworkSession): Promise<FeeSettings> => (await s.reader.feeSource()).fees;
+/**
+ * The fees the next Pay records. The wallet flow presents no settings
+ * reference input, so the fallback values apply (DEF-FEE-SOURCE, R-SET-02).
+ */
+export const currentFees = (s: NetworkSession): FeeSettings => s.deployment.gcql.config.fallback;
 
 /**
  * R-OFF-12: accept the card only with one UTxO holding at least `total`
@@ -56,9 +57,6 @@ export async function checkCard(s: NetworkSession, card: CardPayload, total: big
   if (params.creditWindow > MAX_ACCEPTED_CREDIT_WINDOW) return { ok: false, reason: "window" };
   return { ok: false, reason: "balance" };
 }
-
-/** The ADA-only amount of a charge. */
-export const chargeAmount = (total: bigint) => canonical(lovelace(total));
 
 /**
  * The current status of a payment the terminal submitted, from the chain:

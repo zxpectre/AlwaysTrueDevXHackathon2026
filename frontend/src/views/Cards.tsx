@@ -249,23 +249,24 @@ function CardStack(props: { cards: CardView[]; wallet: CardWallet; open: OpenWal
 /** Confirmation sheets for the owner's transactions. */
 function OwnerAction({ pending, wallet, open, card, onClose, lang }: { pending: Pending; wallet: CardWallet; open: OpenWallet; card: CardView; onClose: () => void; lang: string }) {
   const { t, dispatch } = useStore();
-  const { runTx, refresh } = useSession();
+  const { launch, refresh } = useSession();
   const [amount, setAmount] = useState("");
   const [busy, setBusy] = useState(false);
   const devWindows = wallet.preset === "quick";
   const funded = lovelaceOf(card.balance ?? []) > 0n;
   const fundLovelace = parseAda(amount);
 
-  const run = async (type: "fund" | "refund" | "recover", value: bigint, submit: Parameters<typeof runTx>[1]) => {
+  /** Prepare the action for the funding wallet; the launch sheet opens GameChanger Wallet. */
+  const run = async (prepare: Parameters<typeof launch>[1], refund = false) => {
     setBusy(true);
-    const tx = await runTx({ role: "funding", type, amount: value, walletId: wallet.id, card: card.number }, submit);
+    const started = await launch("funding", prepare);
     setBusy(false);
-    if (tx) {
-      if (type === "refund") track("refund_completed");
+    if (started) {
+      if (refund) track("refund_completed");
       onClose();
-      void refresh(wallet.id);
     }
   };
+  const ids = { walletId: wallet.id, card: card.number };
 
   const title = pending.kind === "fund" ? t("fund.title", { n: card.number }) : pending.kind === "lock" ? t("confirm.lockTitle") : pending.kind === "refund" ? t("confirm.refundTitle") : t("confirm.recoverTitle");
   const value = pending.kind === "refund" ? lovelaceOf(pending.pay.escrow.amount) : pending.kind === "recover" ? pending.amount : lovelaceOf(card.balance ?? []);
@@ -286,7 +287,7 @@ function OwnerAction({ pending, wallet, open, card, onClose, lang }: { pending: 
               label={t("fund.continue")}
               busy={busy}
               disabled={fundLovelace === undefined || fundLovelace < FUND_MINIMUM}
-              onConfirm={() => void run("fund", fundLovelace!, (s, w) => fundCard(s, w, positionParams(open.base, open.chain, card.position), fundLovelace!, devWindows))}
+              onConfirm={() => void run((_s, ctx) => fundCard(ctx, { params: positionParams(open.base, open.chain, card.position), amount: fundLovelace!, devWindows, ...ids }))}
             />
           </div>
         )
@@ -324,8 +325,8 @@ function OwnerAction({ pending, wallet, open, card, onClose, lang }: { pending: 
             busy={busy}
             onConfirm={() =>
               void (pending.kind === "refund"
-                ? run("refund", value, (s, w) => refundPayment(s, w, open.chain, open.base, pending.pay))
-                : run("recover", value, (s, w) => moveForward(s, w, open.chain, open.base, pending.kind === "recover" ? pending.position : card.position)))
+                ? run((s, ctx) => refundPayment(s, ctx, { chain: open.chain, base: open.base, pay: pending.pay, ...ids }), true)
+                : run((s, ctx) => moveForward(s, ctx, { chain: open.chain, base: open.base, position: pending.kind === "recover" ? pending.position : card.position, ...ids })))
             }
           />
         </div>

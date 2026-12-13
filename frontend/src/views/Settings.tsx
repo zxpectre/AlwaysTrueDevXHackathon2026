@@ -2,7 +2,7 @@
 // payouts, service fee mode, confirmations, alerts, recovery words, log export.
 import { useState } from "react";
 
-import { CARDS_MAX, CARDS_MIN, CONFIRMATIONS_MAX, CONFIRMATIONS_MIN, isTestnet, PASSCODE_LENGTH } from "../config";
+import { CARDS_MAX, CARDS_MIN, CONFIRMATIONS_MAX, CONFIRMATIONS_MIN, PASSCODE_LENGTH } from "../config";
 import { shortAddress } from "../domain/money";
 import { wordsOf } from "../domain/secret";
 import { toJson } from "../domain/storage";
@@ -51,7 +51,7 @@ export function SettingsSheet({ onClose, onConnect }: { onClose: () => void; onC
           <div key={role} className="setting-row">
             <span>
               {t(role === "funding" ? "settings.funding" : "settings.payout")}
-              <p className="muted mono">{state[role] ? `${state[role]!.name} · ${shortAddress(state[role]!.address)}` : "—"}</p>
+              <p className="muted mono">{state[role] ? shortAddress(state[role]!.address) : "—"}</p>
             </span>
             <button type="button" className="text-button" onClick={() => onConnect([role])}>
               {t("settings.changeWallet")}
@@ -92,7 +92,7 @@ export function SettingsSheet({ onClose, onConnect }: { onClose: () => void; onC
         <button type="button" className="secondary-button" onClick={exportLog}>
           {t("settings.exportLog")}
         </button>
-        {isTestnet(config.network) ? <p className="muted mono">{config.network}</p> : null}
+        <p className="muted mono">{config.network}</p>
       </div>
     </Sheet>
   );

@@ -37,6 +37,13 @@ component's full license text is available in its own distribution and repositor
 | [TypeScript](https://github.com/microsoft/TypeScript) | Compiler (development dependency). | Apache-2.0 | Copyright (c) Microsoft Corporation |
 | [tsx](https://github.com/privatenumber/tsx) | TypeScript runner (development dependency). | MIT | Copyright (c) Hiroki Osame |
 | [Vitest](https://github.com/vitest-dev/vitest) | Test runner (development dependency). | MIT | Copyright (c) 2021-Present Vitest Team |
+| [React](https://github.com/facebook/react) 18 | Web app UI (`frontend/`). | MIT | Copyright (c) Meta Platforms, Inc. and affiliates |
+| [Vite](https://github.com/vitejs/vite) | Web app build and dev server (development dependency). | MIT | Copyright (c) 2019-present VoidZero Inc. and Vite contributors |
+| [Aiken UPLC](https://www.npmjs.com/package/@evolution-sdk/aiken-uplc) (`@evolution-sdk/aiken-uplc`) | In-browser script evaluation (WASM) in the web app. | Apache-2.0 | Aiken and Evolution SDK contributors |
+| [@scure/bip39](https://github.com/paulmillr/scure-bip39) | 24-word backup of card wallet secrets. | MIT | Copyright (c) 2022 Patricio Palladino, Paul Miller |
+| [@noble/hashes](https://github.com/paulmillr/noble-hashes) | HKDF and hashing in the web app. | MIT | Copyright (c) 2022 Paul Miller |
+| [jsQR](https://github.com/cozmo/jsQR) | QR card reading fallback. | Apache-2.0 | Copyright cozmo |
+| [uqr](https://github.com/unjs/uqr) | QR card rendering. | MIT | Copyright (c) Anthony Fu, UnJS |
 | [just](https://github.com/casey/just) | Task runner (tool; not distributed). | CC0-1.0 | — |
 
 ## Services

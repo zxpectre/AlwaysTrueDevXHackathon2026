@@ -22,9 +22,12 @@ pub const min_sweep_fee: Lovelace = 0
 /// at deployment.
 pub const fallback_release_fee: Lovelace = 2_000_000
 
+/// The initial `sweepFee` of the settings UTxO (OPEN-06, resolved in 0.0.3).
+pub const initial_sweep_fee: Lovelace = 1_000_000
+
 /// PARAM-FALLBACK-SWEEP-FEE: the `sweepFee` that `Config.fallback` carries at
-/// deployment (OPEN-06: twice the initial settings `sweepFee` of 0.5 ADA).
-pub const fallback_sweep_fee: Lovelace = 1_000_000
+/// deployment, twice `initial_sweep_fee`.
+pub const fallback_sweep_fee: Lovelace = 2_000_000
 
 // ## Links (DEF-LINK, DEF-DEPTH, R-LINK-01)
 

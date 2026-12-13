@@ -42,24 +42,24 @@ test vec_instrument() {
 test vec_escrow_ada_amount() {
   let (cbor, hash) = vector(@"escrow-ada", Escrow(escrow(ada_amount())))
   and {
-    cbor == #"d87a9fd8799fd8799fd8799f581cd3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3ffd87a80ffa140a1401a00989680d8799fd8799f581ce5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5ffd87a80ff1a001e84801a000f42401a3bd1b8801a3c08a700d8799f010058207c080ea680e202236f58670133a9931c2af03059f52e617d95cd12a978c3a6ca1a0036ee801a006ddd00ffffff",
-    hash == #"b721ddd02c6752395fda1b95364b03b7d5b534898bac0ce66bca5924",
+    cbor == #"d87a9fd8799fd8799fd8799f581cd3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3ffd87a80ffa140a1401a00989680d8799fd8799f581ce5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5ffd87a80ff1a001e84801a001e84801a3bd1b8801a3c08a700d8799f010058207c080ea680e202236f58670133a9931c2af03059f52e617d95cd12a978c3a6ca1a0036ee801a006ddd00ffffff",
+    hash == #"c647e3b33d0dc71a159efa9f28618ee1b4f7d6d526a282da6870236c",
   }
 }
 
 test vec_escrow_multi_asset_amount() {
   let (cbor, hash) = vector(@"escrow-multi", Escrow(escrow(mixed_amount())))
   and {
-    cbor == #"d87a9fd8799fd8799fd8799f581cd3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3ffd87a80ffa240a1401a00989680581cc2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2a143746f6b05d8799fd8799f581ce5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5ffd87a80ff1a001e84801a000f42401a3bd1b8801a3c08a700d8799f010058207c080ea680e202236f58670133a9931c2af03059f52e617d95cd12a978c3a6ca1a0036ee801a006ddd00ffffff",
-    hash == #"e24d193e2e58501c0345a9e67a4f50661e843d6ac216e66a8a587f13",
+    cbor == #"d87a9fd8799fd8799fd8799f581cd3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3ffd87a80ffa240a1401a00989680581cc2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2a143746f6b05d8799fd8799f581ce5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5ffd87a80ff1a001e84801a001e84801a3bd1b8801a3c08a700d8799f010058207c080ea680e202236f58670133a9931c2af03059f52e617d95cd12a978c3a6ca1a0036ee801a006ddd00ffffff",
+    hash == #"b1a5ef249123e55099d36274c44e2b74609045432f3c6ec1f1101e29",
   }
 }
 
 test vec_escrow_empty_amount() {
   let (cbor, hash) = vector(@"escrow-empty", Escrow(escrow([])))
   and {
-    cbor == #"d87a9fd8799fd8799fd8799f581cd3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3ffd87a80ffa0d8799fd8799f581ce5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5ffd87a80ff1a001e84801a000f42401a3bd1b8801a3c08a700d8799f010058207c080ea680e202236f58670133a9931c2af03059f52e617d95cd12a978c3a6ca1a0036ee801a006ddd00ffffff",
-    hash == #"37c3130b9150e49a31802b757ff2b0c95e985df9034175bad77680b1",
+    cbor == #"d87a9fd8799fd8799fd8799f581cd3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3ffd87a80ffa0d8799fd8799f581ce5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5ffd87a80ff1a001e84801a001e84801a3bd1b8801a3c08a700d8799f010058207c080ea680e202236f58670133a9931c2af03059f52e617d95cd12a978c3a6ca1a0036ee801a006ddd00ffffff",
+    hash == #"056a5abaf7e3cfdade27d19d17f2f2eb89798d246e5b129904641c07",
   }
 }
 
@@ -70,8 +70,8 @@ test vec_escrow_staked_merchant() {
   }
   let (cbor, hash) = vector(@"escrow-staked", Escrow(e))
   and {
-    cbor == #"d87a9fd8799fd8799fd8799f581cd3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3ffd8799fd8799fd8799f581cf7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7ffffffffa140a1401a00989680d8799fd8799f581ce5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5ffd87a80ff1a001e84801a000f42401a3bd1b8801a3c08a700d8799f010058207c080ea680e202236f58670133a9931c2af03059f52e617d95cd12a978c3a6ca1a0036ee801a006ddd00ffffff",
-    hash == #"0d2845029b4aacdd40ad5d55552d5c706ef2b8eb37bff1ea0827a542",
+    cbor == #"d87a9fd8799fd8799fd8799f581cd3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3ffd8799fd8799fd8799f581cf7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7ffffffffa140a1401a00989680d8799fd8799f581ce5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5ffd87a80ff1a001e84801a001e84801a3bd1b8801a3c08a700d8799f010058207c080ea680e202236f58670133a9931c2af03059f52e617d95cd12a978c3a6ca1a0036ee801a006ddd00ffffff",
+    hash == #"dc2b2293d23d0d5e023edbaa883e800dfed7fc8591bd146dfa509e7c",
   }
 }
 
@@ -126,9 +126,11 @@ test vec_protocol_constants() {
     protocol.min_sweep_fee == 0,
     // PARAM-FALLBACK-RELEASE-FEE: 2 000 000 lovelace.
     protocol.fallback_release_fee == 2_000_000,
-    // PARAM-FALLBACK-SWEEP-FEE: twice the initial settings `sweepFee` of
-    // 500 000 lovelace (OPEN-06).
-    protocol.fallback_sweep_fee == 2 * 500_000,
+    // PARAM-FALLBACK-SWEEP-FEE: 2 000 000 lovelace, twice the initial
+    // settings `sweepFee` of 1 000 000 lovelace (OPEN-06).
+    protocol.initial_sweep_fee == 1_000_000,
+    protocol.fallback_sweep_fee == 2_000_000,
+    protocol.fallback_sweep_fee == 2 * protocol.initial_sweep_fee,
     // OPEN-03, R-LINK-01: a link is 32 bytes; `k` is 1 or 2.
     protocol.link_length == 32,
     protocol.min_depth == 1,

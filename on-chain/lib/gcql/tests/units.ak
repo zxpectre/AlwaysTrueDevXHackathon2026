@@ -9,9 +9,10 @@ use gcql/address as gaddress
 use gcql/auth
 use gcql/fees
 use gcql/link
+use gcql/protocol
 use gcql/test_kit.{
-  ada, config, fallback, other_key, own_hash, settings_fees, settings_input,
-  treasury_addr, with_tokens, x0, x1, x2, x3,
+  ada, asset_list, config, fallback, other_key, own_hash, settings_fees,
+  settings_input, treasury_addr, with_tokens, x0, x1, x2, x3,
 }
 use gcql/time
 use gcql/types.{Escrow, FeeSettings, Instrument}
@@ -114,53 +115,122 @@ test match_with_ada_free_owed() {
 
 test within_balance() {
   and {
-    value.is_within(with_tokens(ada(5), 3), with_tokens(ada(5), 3)),
-    !value.is_within(with_tokens(ada(5), 4), with_tokens(ada(5), 3)),
-    !value.is_within(ada(6), ada(5)),
-    !value.is_within(ada(-1), ada(5)),
+    value.is_within(asset_list(with_tokens(ada(5), 3)), with_tokens(ada(5), 3)),
+    value.is_within(asset_list(with_tokens(ada(4), 2)), with_tokens(ada(5), 3)),
+    value.is_within(asset_list(ada(5)), with_tokens(ada(5), 3)),
+    value.is_within([], with_tokens(ada(5), 3)),
+    !value.is_within(asset_list(with_tokens(ada(5), 4)), with_tokens(ada(5), 3)),
+    !value.is_within(asset_list(ada(6)), ada(5)),
+    !value.is_within(asset_list(with_tokens(ada(1), 1)), ada(5)),
+    !value.is_within([Pair("", [Pair("", -1)])], ada(5)),
+  }
+}
+
+/// R-PAY-01 requires `E.amount` in canonical form (OPEN-01: the form of a
+/// ledger value). Each malformed list is rejected even though its assets are
+/// all within the balance.
+test within_rejects_non_canonical_amount() {
+  let tok = test_kit.token_policy
+  let balance = assets.add(
+    assets.add(with_tokens(ada(5), 3), tok, "zz", 3),
+    #"ff",
+    "x",
+    1,
+  )
+  and {
+    // Sanity: the canonical forms pass.
+    value.is_within([Pair(tok, [Pair("tok", 1), Pair("zz", 1)])], balance),
+    value.is_within(
+      [Pair(tok, [Pair("tok", 1)]), Pair(#"ff", [Pair("x", 1)])],
+      balance,
+    ),
+    // Unsorted asset names.
+    !value.is_within([Pair(tok, [Pair("zz", 1), Pair("tok", 1)])], balance),
+    // Repeated asset name.
+    !value.is_within([Pair(tok, [Pair("tok", 1), Pair("tok", 1)])], balance),
+    // Unsorted policies.
+    !value.is_within(
+      [Pair(#"ff", [Pair("x", 1)]), Pair(tok, [Pair("tok", 1)])],
+      balance,
+    ),
+    // Repeated policy.
+    !value.is_within(
+      [Pair(tok, [Pair("tok", 1)]), Pair(tok, [Pair("zz", 1)])],
+      balance,
+    ),
+    // Policy with no assets.
+    !value.is_within([Pair(tok, [])], balance),
+    // Zero quantity.
+    !value.is_within([Pair(tok, [Pair("tok", 0)])], balance),
+  }
+}
+
+test canonical_lovelace() {
+  let tok = test_kit.token_policy
+  and {
+    value.has_canonical_lovelace([]),
+    value.has_canonical_lovelace(asset_list(with_tokens(ada(5), 3))),
+    value.has_canonical_lovelace(asset_list(with_tokens(assets.zero, 3))),
+    value.has_canonical_lovelace([Pair("", [Pair("", -1)])]),
+    !value.has_canonical_lovelace([Pair("", [Pair("", 0)])]),
+    !value.has_canonical_lovelace([Pair("", [])]),
+    !value.has_canonical_lovelace([Pair("", [Pair("x", 1), Pair("", 1)])]),
+    !value.has_canonical_lovelace([Pair("", [Pair("", 1), Pair("", 1)])]),
+    // Only the ADA policy is checked here; the merchant match covers the
+    // rest (see `release_rejects_non_canonical_amount`).
+    value.has_canonical_lovelace([Pair(tok, [Pair("b", 1), Pair("a", 1)])]),
   }
 }
 
 test release_fee_coverage() {
   and {
-    value.covers_release_fee(ada(3), 2),
-    !value.covers_release_fee(ada(2), 2),
-    value.covers_release_fee(with_tokens(ada(2), 1), 2),
-    !value.covers_release_fee(with_tokens(ada(1), 1), 2),
+    value.covers_release_fee(asset_list(ada(3)), 2),
+    !value.covers_release_fee(asset_list(ada(2)), 2),
+    value.covers_release_fee(asset_list(with_tokens(ada(2), 1)), 2),
+    !value.covers_release_fee(asset_list(with_tokens(ada(1), 1)), 2),
+    !value.covers_release_fee(asset_list(with_tokens(assets.zero, 1)), 2),
+  }
+}
+
+test merchant_share_subtracts_release_fee() {
+  and {
+    value.merchant_share(asset_list(with_tokens(ada(5), 3)), 2) == asset_list(
+      with_tokens(ada(3), 3),
+    ),
+    // ADA that reaches 0 is dropped.
+    value.merchant_share(asset_list(with_tokens(ada(2), 3)), 2) == asset_list(
+      with_tokens(assets.zero, 3),
+    ),
+    value.merchant_share(asset_list(ada(2)), 2) == [],
   }
 }
 
 test remainder_checks() {
+  let merchant = with_tokens(ada(3), 1)
+  let amount = asset_list(with_tokens(ada(5), 1))
+  let balance = with_tokens(ada(9), 3)
   and {
-    value.is_spent_exactly(with_tokens(ada(5), 3), with_tokens(ada(5), 3)),
-    !value.is_spent_exactly(ada(2), with_tokens(ada(5), 3)),
-    // Remainder of (5 ADA + 3 tok) − 2 ADA is 3 ADA + 3 tok.
-    value.matches_remainder(
-      with_tokens(ada(3), 3),
-      ada(2),
+    // Exactly spent: nothing remains.
+    value.is_spent_exactly(
+      asset_list(with_tokens(ada(5), 3)),
       with_tokens(ada(5), 3),
     ),
-    value.matches_remainder(
-      with_tokens(ada(4), 3),
-      ada(2),
+    !value.is_spent_exactly(asset_list(ada(5)), with_tokens(ada(5), 3)),
+    !value.is_spent_exactly(
+      asset_list(with_tokens(ada(4), 3)),
       with_tokens(ada(5), 3),
     ),
-    !value.matches_remainder(
-      with_tokens(ada(2), 3),
-      ada(2),
-      with_tokens(ada(5), 3),
-    ),
-    !value.matches_remainder(ada(3), ada(2), with_tokens(ada(5), 3)),
-    !value.matches_remainder(
-      with_tokens(ada(3), 4),
-      ada(2),
-      with_tokens(ada(5), 3),
-    ),
+    // (9 ADA + 3 tok) − (5 ADA + 1 tok) = 4 ADA + 2 tok.
+    value.matches_remainder(with_tokens(ada(4), 2), merchant, amount, balance),
+    value.matches_remainder(with_tokens(ada(6), 2), merchant, amount, balance),
+    !value.matches_remainder(with_tokens(ada(3), 2), merchant, amount, balance),
+    !value.matches_remainder(with_tokens(ada(4), 3), merchant, amount, balance),
+    !value.matches_remainder(with_tokens(ada(4), 1), merchant, amount, balance),
+    !value.matches_remainder(ada(4), merchant, amount, balance),
+    // A balance short of `amount` (OPEN-15) leaves no remainder a ledger
+    // output can match.
+    !value.matches_remainder(ada(4), merchant, amount, with_tokens(ada(9), 0)),
   }
-}
-
-test from_asset_list_rejects_zero() fail {
-  value.from_asset_list([Pair("", [Pair("", 0)])]) == assets.zero
 }
 
 // ## Addresses (R-ADDR-01..03, DEF-WELL-FORMED)
@@ -264,7 +334,10 @@ test fee_source_rejects_fees_above_fallback() fail {
 }
 
 test fee_source_rejects_sweep_above_fallback() fail {
-  let high = FeeSettings { ..settings_fees(), sweep_fee: 1_000_001 }
+  let high = FeeSettings {
+    ..settings_fees(),
+    sweep_fee: protocol.fallback_sweep_fee + 1,
+  }
   fees.resolve(config(), [settings_input(high, None)], interval.everything) == high
 }
 
@@ -311,5 +384,49 @@ test fee_validity() {
       own_hash,
     ),
     fees.is_valid(FeeSettings { ..fallback(), sweep_fee: 0 }, own_hash),
+  }
+}
+
+// ## Positive controls for the fee-source `fail` tests
+
+test fee_source_accepts_fees_equal_to_fallback() {
+  let at_ceiling = FeeSettings {
+    ..settings_fees(),
+    release_fee: protocol.fallback_release_fee,
+    sweep_fee: protocol.fallback_sweep_fee,
+  }
+  fees.resolve(
+    config(),
+    [settings_input(at_ceiling, None)],
+    interval.everything,
+  ) == at_ceiling
+}
+
+test fee_validity_rejects_malformed_treasury() {
+  and {
+    fees.is_valid(fallback(), own_hash),
+    !fees.is_valid(
+      FeeSettings {
+        ..fallback(),
+        treasury: address.from_verification_key(#"d0d0"),
+      },
+      own_hash,
+    ),
+    !fees.is_valid(
+      FeeSettings {
+        ..fallback(),
+        treasury: Address {
+          ..fallback().treasury,
+          stake_credential: Some(
+            Pointer {
+              slot_number: 1,
+              transaction_index: 2,
+              certificate_index: 3,
+            },
+          ),
+        },
+      },
+      own_hash,
+    ),
   }
 }

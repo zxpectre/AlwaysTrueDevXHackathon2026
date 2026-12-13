@@ -4,6 +4,7 @@
 
 use aiken/interval
 use cardano/address.{Address, Inline, Pointer, VerificationKey}
+use cardano/assets
 use cardano/transaction.{InlineDatum, Output, Transaction}
 use gcql/address as gaddress
 use gcql/spend
@@ -53,6 +54,66 @@ test op_pay_multi_asset() {
       until(pay_upper),
     ),
   )
+}
+
+/// R-PAY-01 with OPEN-01: `Pay` only records a canonical `E.amount`, even
+/// when every asset of a malformed one is within the balance.
+test op_pay_rejects_non_canonical_amount() {
+  let tok = test_kit.token_policy
+  let holding = assets.merge(
+    ada(balance_ada),
+    assets.from_asset_list([Pair(tok, [Pair("a", 1), Pair("b", 1)])]),
+  )
+  let pays = fn(amount) {
+    let e = escrow(amount)
+    run(
+      pay(e),
+      test_kit.tx(
+        [instrument_input(0, holding)],
+        [escrow_output(e, holding)],
+        until(pay_upper),
+      ),
+    )
+  }
+  and {
+    pays(
+      [
+        Pair("", [Pair("", 10_000_000)]),
+        Pair(tok, [Pair("a", 1), Pair("b", 1)]),
+      ],
+    ),
+    !pays(
+      [
+        Pair("", [Pair("", 10_000_000)]),
+        Pair(tok, [Pair("b", 1), Pair("a", 1)]),
+      ],
+    ),
+    !pays(
+      [
+        Pair(tok, [Pair("a", 1), Pair("b", 1)]),
+        Pair("", [Pair("", 10_000_000)]),
+      ],
+    ),
+    !pays(
+      [
+        Pair("", [Pair("", 10_000_000)]),
+        Pair(tok, [Pair("a", 1), Pair("a", 1)]),
+      ],
+    ),
+    !pays(
+      [
+        Pair("", [Pair("", 10_000_000)]), Pair(tok, [Pair("a", 1)]),
+        Pair(tok, [Pair("b", 1)]),
+      ],
+    ),
+    !pays(
+      [
+        Pair("", [Pair("", 10_000_000)]),
+        Pair(tok, [Pair("a", 1), Pair("b", 0)]),
+      ],
+    ),
+    !pays([Pair("", [Pair("", 10_000_000)]), Pair(tok, [])]),
+  }
 }
 
 test op_pay_escrow_may_hold_more_ada() {
@@ -678,6 +739,48 @@ test open_09_rescue_rejects_invalid_settings_fees() {
         ],
       ),
       reference_inputs: [settings_input(fees, None)],
+    },
+  )
+}
+
+// ## Positive controls for the `fail` tests above
+
+/// Control for `op_pay_requires_finite_upper_bound`: the same transaction
+/// with a finite upper bound passes.
+test op_pay_requires_finite_upper_bound_control() {
+  let e = escrow(ada_amount())
+  run(pay(e), pay_tx(e))
+}
+
+/// Control for `r_set_01_rejects_two_settings_inputs`: one settings input.
+test r_set_01_one_settings_input_control() {
+  let fees = settings_fees()
+  let e = EscrowParams {
+    ..escrow(ada_amount()),
+    treasury_addr: fees.treasury,
+    release_fee: fees.release_fee,
+    sweep_fee: fees.sweep_fee,
+  }
+  let s = settings_input(fees, None)
+  run(pay(e), Transaction { ..pay_tx(e), reference_inputs: [s] })
+}
+
+/// Control for `r_set_03_rejects_pay_straddling_pending_change`: the same
+/// pending change, with the range entirely after it.
+test r_set_03_range_after_pending_change_control() {
+  let fees = settings_fees()
+  let e = EscrowParams {
+    ..escrow(ada_amount()),
+    treasury_addr: fees.treasury,
+    release_fee: fees.release_fee,
+    sweep_fee: fees.sweep_fee,
+  }
+  run(
+    pay(e),
+    Transaction {
+      ..pay_tx(e),
+      reference_inputs: [settings_input(fees, Some(pay_upper - 11))],
+      validity_range: test_kit.range(pay_upper - 10, pay_upper),
     },
   )
 }

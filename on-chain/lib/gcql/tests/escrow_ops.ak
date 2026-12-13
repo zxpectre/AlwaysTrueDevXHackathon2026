@@ -3,6 +3,7 @@
 //// OP-REFUND-ESCROW-LATE and OP-RELEASE, plus R-INP-02.
 
 use cardano/address.{Script}
+use cardano/assets.{Assets}
 use cardano/transaction.{Output, Transaction}
 use gcql/address as gaddress
 use gcql/test_kit.{
@@ -12,7 +13,7 @@ use gcql/test_kit.{
   x2, x3,
 }
 use gcql/types.{
-  Action, EscrowParams, EscrowRefundMerchant, EscrowRefundOwner,
+  Action, AssetList, EscrowParams, EscrowRefundMerchant, EscrowRefundOwner,
   EscrowRefundThird, Release,
 }
 
@@ -426,6 +427,124 @@ test inv_04_release_rejects_extra_token_to_merchant() {
       after_credit(),
     ),
   )
+}
+
+// ## Canonical `E.amount` (OPEN-01)
+//
+// An escrow can only come from `Pay` with a canonical `E.amount`, but anyone
+// can send funds to any escrow address. `Release` must reject a malformed
+// `E.amount` even when the outputs would match it.
+
+const tok: ByteArray = test_kit.token_policy
+
+/// Releases an escrow owing `amount`, holding `ada(held)` plus `tokens`, with
+/// the merchant output carrying 8 ADA plus `tokens` and the remainder to the
+/// successor.
+fn release_amount(amount: AssetList, tokens: Assets) -> Bool {
+  let m = EscrowParams { ..e(), amount }
+  run(
+    Release { escrow: m },
+    test_kit.tx(
+      [escrow_input(0, m, assets.merge(ada(held), tokens))],
+      [
+        instrument_output(m.succ_params, ada(10_000_000)),
+        marked_output(
+          merchant_addr(),
+          assets.merge(ada(8_000_000), tokens),
+          out_ref(0),
+        ),
+        marked_output(
+          treasury_addr(),
+          ada(test_kit.fallback_release_fee),
+          out_ref(0),
+        ),
+      ],
+      after_credit(),
+    ),
+  )
+}
+
+fn two_tokens() -> Assets {
+  assets.from_asset_list([Pair(tok, [Pair("a", 1), Pair("b", 1)])])
+}
+
+fn two_policies() -> Assets {
+  assets.from_asset_list(
+    [Pair(tok, [Pair("a", 1)]), Pair(#"ff", [Pair("b", 1)])],
+  )
+}
+
+test release_canonical_amount_sanity() {
+  and {
+    release_amount(
+      [
+        Pair("", [Pair("", 10_000_000)]),
+        Pair(tok, [Pair("a", 1), Pair("b", 1)]),
+      ],
+      two_tokens(),
+    ),
+    release_amount(
+      [
+        Pair("", [Pair("", 10_000_000)]), Pair(tok, [Pair("a", 1)]),
+        Pair(#"ff", [Pair("b", 1)]),
+      ],
+      two_policies(),
+    ),
+  }
+}
+
+test release_rejects_non_canonical_amount() {
+  and {
+    // Unsorted asset names.
+    !release_amount(
+      [
+        Pair("", [Pair("", 10_000_000)]),
+        Pair(tok, [Pair("b", 1), Pair("a", 1)]),
+      ],
+      two_tokens(),
+    ),
+    // Unsorted policies.
+    !release_amount(
+      [
+        Pair("", [Pair("", 10_000_000)]), Pair(#"ff", [Pair("b", 1)]),
+        Pair(tok, [Pair("a", 1)]),
+      ],
+      two_policies(),
+    ),
+    // ADA after the other policies.
+    !release_amount(
+      [
+        Pair(tok, [Pair("a", 1), Pair("b", 1)]),
+        Pair("", [Pair("", 10_000_000)]),
+      ],
+      two_tokens(),
+    ),
+    // Repeated policy.
+    !release_amount(
+      [
+        Pair("", [Pair("", 10_000_000)]), Pair(tok, [Pair("a", 1)]),
+        Pair(tok, [Pair("b", 1)]),
+      ],
+      two_tokens(),
+    ),
+    // Zero quantities.
+    !release_amount(
+      [
+        Pair("", [Pair("", 10_000_000)]),
+        Pair(tok, [Pair("a", 1), Pair("b", 0)]),
+      ],
+      assets.from_asset_list([Pair(tok, [Pair("a", 1)])]),
+    ),
+    !release_amount(
+      [Pair("", [Pair("", 0)]), Pair(tok, [Pair("a", 1), Pair("b", 1)])],
+      two_tokens(),
+    ),
+    // A policy with no assets.
+    !release_amount(
+      [Pair("", [Pair("", 10_000_000)]), Pair(tok, [])],
+      assets.zero,
+    ),
+  }
 }
 
 // ## R-INP-02 and mixed inputs

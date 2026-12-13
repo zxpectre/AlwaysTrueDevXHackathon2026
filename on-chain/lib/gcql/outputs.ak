@@ -6,7 +6,7 @@ use aiken/collection/list
 use aiken/crypto.{ScriptHash}
 use cardano/address.{Address}
 use cardano/assets.{Assets}
-use cardano/transaction.{InlineDatum, NoDatum, Output, OutputReference}
+use cardano/transaction.{Datum, InlineDatum, NoDatum, Output, OutputReference}
 use gcql/address as gaddress
 use gcql/value
 
@@ -37,27 +37,39 @@ pub fn no_protocol_output(outputs: List<Output>, own_hash: ScriptHash) -> Bool {
 }
 
 /// R-OUT-03 and R-OUT-04 for a debt to a merchant or to the treasury: some
-/// output is at `address`, matches `owed`, and carries `marker` as inline
-/// datum. Existence suffices (OPEN-10, resolved); the marker keeps each output
+/// output is at `address`, matches `owed` (the `Data` of an `Assets` or of a
+/// canonical `AssetList`), and carries `marker` as inline datum. Existence suffices (OPEN-10, resolved); the marker keeps each output
 /// from settling two debts.
 pub fn has_settling_output(
   outputs: List<Output>,
   address: Address,
-  owed: Assets,
+  owed: Data,
   marker: OutputReference,
 ) -> Bool {
+  list.any(outputs, settles(_, address, owed, marker_datum(marker)))
+}
+
+/// The first output that `has_settling_output` accepts, if any.
+pub fn settling_output(
+  outputs: List<Output>,
+  address: Address,
+  owed: Data,
+  marker: OutputReference,
+) -> Option<Output> {
+  list.find(outputs, settles(_, address, owed, marker_datum(marker)))
+}
+
+fn marker_datum(marker: OutputReference) -> Datum {
   let marker_data: Data = marker
-  let marker_datum = InlineDatum(marker_data)
-  list.any(
-    outputs,
-    fn(output) {
-      and {
-        output.address == address,
-        output.datum == marker_datum,
-        value.matches(output.value, owed),
-      }
-    },
-  )
+  InlineDatum(marker_data)
+}
+
+fn settles(output: Output, address: Address, owed: Data, marker: Datum) -> Bool {
+  and {
+    output.address == address,
+    output.datum == marker,
+    value.matches(output.value, owed),
+  }
 }
 
 /// The `sweepFee` debt of a refund: an ADA-only output of `sweep_fee` to

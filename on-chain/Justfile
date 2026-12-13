@@ -8,6 +8,31 @@ build:
 test:
     @aiken check
 
+# Execution budget of every case in lib/gcql/tests/budget.ak, against the
+# per-transaction limits (14 000 000 mem, 10 000 000 000 cpu).
+# Values are in millions of units ("M") by default; `just budget raw` shows
+# them unscaled. Units are ExUnits, not bytes.
+budget scale="M":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export PATH="$HOME/.aiken/bin:$PATH"
+    command -v aiken >/dev/null || { echo "aiken not found in PATH" >&2; exit 1; }
+    out=$(aiken check -m "gcql/tests/budget" 2>/dev/null) || true
+    [ -n "$out" ] || { echo "aiken check produced no output; run: aiken check -m gcql/tests/budget" >&2; exit 1; }
+    printf "%s" "$out" | python3 -I -c '
+    import json, sys
+    MEM, CPU = 14_000_000, 10_000_000_000
+    scaled = sys.argv[1] != "raw"
+    def fmt(n):
+        return f"{n/1e6:,.2f} M" if scaled else f"{n:,}"
+    tests = [t for m in json.load(sys.stdin)["modules"] for t in m["tests"]]
+    print(f"{"case":<36}{"mem":>14}{"% tx":>8}{"cpu":>18}{"% tx":>8}  status")
+    for t in tests:
+        u = t["execution_units"]
+        print(f"{t["title"]:<36}{fmt(u["mem"]):>14}{100*u["mem"]/MEM:>7.1f}%{fmt(u["cpu"]):>18}{100*u["cpu"]/CPU:>7.1f}%  {t["status"]}")
+    sys.exit(any(t["status"] != "pass" for t in tests))
+    ' "{{scale}}"
+
 clean:
     @rm -rf build/
     @rm -f plutus.json

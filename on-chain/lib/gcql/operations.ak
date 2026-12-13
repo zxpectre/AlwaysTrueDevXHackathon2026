@@ -51,7 +51,6 @@ pub fn pay(
   // R-TIME-02: a finite upper bound, used exactly as presented.
   expect Some(upper) = time.upper_bound(ctx.range)
   let fee_source = fee_source(ctx)
-  let amount = value.from_asset_list(escrow.amount)
   and {
     // R-LINK-01, R-AUTH-03: depth 1 relative to `P.lock`.
     link.has_depth(link, params.lock, protocol.pay_depth),
@@ -76,10 +75,10 @@ pub fn pay(
       escrow.merchant_addr,
       escrow.treasury_addr,
     ),
-    // R-PAY-01.
-    value.is_within(amount, ctx.balance),
+    // R-PAY-01, which also requires `E.amount` in canonical form.
+    value.is_within(escrow.amount, ctx.balance),
     // R-PAY-07.
-    value.covers_release_fee(amount, escrow.release_fee),
+    value.covers_release_fee(escrow.amount, escrow.release_fee),
     // Outputs: exactly one escrow output owed the balance.
     outputs.single_protocol_output(
       ctx.outputs,
@@ -177,32 +176,40 @@ pub fn escrow_refund_third(ctx: Context, escrow: EscrowParams) -> Bool {
 /// the merchant, `releaseFee` to the treasury, and the remainder, if any, to
 /// `E.succParams`.
 pub fn release(ctx: Context, escrow: EscrowParams) -> Bool {
-  let amount = value.from_asset_list(escrow.amount)
-  and {
-    time.is_after(ctx.range, escrow.credit_until),
-    outputs.has_settling_output(
-      ctx.outputs,
-      escrow.merchant_addr,
-      value.merchant_share(amount, escrow.release_fee),
-      ctx.marker,
-    ),
-    outputs.has_settling_output(
-      ctx.outputs,
-      escrow.treasury_addr,
-      value.lovelace(escrow.release_fee),
-      ctx.marker,
-    ),
-    // INV-06: the successor is paid only when the remainder is not empty.
-    if value.is_spent_exactly(amount, ctx.balance) {
-      outputs.no_protocol_output(ctx.outputs, ctx.own_hash)
-    } else {
-      outputs.single_protocol_output(
-        ctx.outputs,
-        ctx.own_hash,
-        gaddress.instrument_address(ctx.own_hash, escrow.succ_params),
-        value.matches_remainder(_, amount, ctx.balance),
-      )
-    },
+  let amount = escrow.amount
+  // R-OUT-03, R-OUT-04: the merchant's debt. Matching it also makes the
+  // non-ADA part of `E.amount` canonical (see `value.has_canonical_lovelace`).
+  let merchant = outputs.settling_output(
+    ctx.outputs,
+    escrow.merchant_addr,
+    value.merchant_share(amount, escrow.release_fee),
+    ctx.marker,
+  )
+  when merchant is {
+    None -> False
+    Some(merchant) -> and {
+        // `E.amount` in canonical form, which the checks below rely on.
+        value.has_canonical_lovelace(amount),
+        time.is_after(ctx.range, escrow.credit_until),
+        outputs.has_settling_output(
+          ctx.outputs,
+          escrow.treasury_addr,
+          value.lovelace(escrow.release_fee),
+          ctx.marker,
+        ),
+        // INV-06: the successor is paid only when the remainder is not
+        // empty.
+        if value.is_spent_exactly(amount, ctx.balance) {
+          outputs.no_protocol_output(ctx.outputs, ctx.own_hash)
+        } else {
+          outputs.single_protocol_output(
+            ctx.outputs,
+            ctx.own_hash,
+            gaddress.instrument_address(ctx.own_hash, escrow.succ_params),
+            value.matches_remainder(_, merchant.value, amount, ctx.balance),
+          )
+        },
+      }
   }
 }
 

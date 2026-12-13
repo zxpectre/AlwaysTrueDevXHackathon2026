@@ -26,7 +26,6 @@ use gcql/types.{
   Action, AssetList, EscrowParams, EscrowRefundMerchant, EscrowRefundOwner,
   EscrowRefundThird, Pay, RefundOwner, RefundRescue, Release,
 }
-use gcql/value
 
 // ## Worst-case fixtures
 
@@ -53,7 +52,7 @@ fn heavy_amount() -> AssetList {
 }
 
 fn heavy_tokens() -> Assets {
-  assets.without_lovelace(value.from_asset_list(heavy_amount()))
+  assets.without_lovelace(assets.from_asset_list(heavy_amount()))
 }
 
 /// The escrow created by the worst-case `Pay`.
@@ -156,6 +155,33 @@ const heavy_release_tx: Transaction =
     test_kit.from(heavy.credit_until + 1),
   )
 
+/// The worst case for the successor check of `Release`: the balance holds
+/// two of each token and `amount` one, so the merchant and the successor
+/// both hold all 140 tokens and their sum is merged asset by asset.
+const split_balance: Assets = assets.merge(heavy_balance, heavy_tokens())
+
+const heavy_release_split_tx: Transaction =
+  test_kit.tx(
+    [escrow_input(0, heavy, split_balance)],
+    [
+      instrument_output(
+        heavy.succ_params,
+        assets.merge(ada(10_000_000), heavy_tokens()),
+      ),
+      marked_output(
+        merchant_addr(),
+        assets.merge(ada(8_000_000), heavy_tokens()),
+        out_ref(0),
+      ),
+      marked_output(
+        treasury_addr(),
+        ada(test_kit.fallback_release_fee),
+        out_ref(0),
+      ),
+    ],
+    test_kit.from(heavy.credit_until + 1),
+  )
+
 // ## Worst case
 
 test budget_pay() {
@@ -184,6 +210,10 @@ test budget_escrow_refund_third() {
 
 test budget_release() {
   run(heavy_release_action, heavy_release_tx)
+}
+
+test budget_release_split() {
+  run(heavy_release_action, heavy_release_split_tx)
 }
 
 // ## Typical case: ADA only, with a wallet input paying the network fee

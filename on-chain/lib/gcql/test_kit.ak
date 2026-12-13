@@ -1,5 +1,7 @@
 //// Test fixtures and transaction builders. Used only by tests.
 
+use aiken/collection/dict
+use aiken/collection/list
 use aiken/crypto.{ScriptHash, blake2b_256}
 use aiken/interval.{Finite, Interval, IntervalBound}
 use cardano/address.{Address}
@@ -157,6 +159,14 @@ pub fn ada(quantity: Int) -> Assets {
 
 pub fn with_tokens(base: Assets, quantity: Int) -> Assets {
   assets.add(base, token_policy, "tok", quantity)
+}
+
+/// `value` as a canonical `AssetList`, the form `E.amount` takes.
+pub fn asset_list(value: Assets) -> AssetList {
+  list.map(
+    dict.to_pairs(assets.to_dict(value)),
+    fn(Pair(policy, tokens)) { Pair(policy, dict.to_pairs(tokens)) },
+  )
 }
 
 // ## Inputs and outputs

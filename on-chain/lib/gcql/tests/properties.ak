@@ -12,7 +12,7 @@ use cardano/transaction.{Transaction}
 use gcql/address as gaddress
 use gcql/link
 use gcql/test_kit.{
-  ada, ada_amount, escrow, escrow_input, escrow_output, instrument,
+  ada, ada_amount, asset_list, escrow, escrow_input, escrow_output, instrument,
   instrument_input, instrument_output, marked_output, merchant_addr, out_ref,
   pay_upper, run, treasury_addr, until, with_tokens, x1, x2,
 }
@@ -67,10 +67,10 @@ test prop_before_and_after_agree_with_definitions(
   }
 }
 
-// ## Value arithmetic (R-PAY-01)
+// ## Value arithmetic (R-PAY-01, R-PAY-07, OP-RELEASE)
 //
-// The validator decides R-PAY-01 with a merge walk. These properties pin it to
-// the literal definition, on values drawn from a small key space (ADA plus 3
+// The validator works on `E.amount` as a list with merge walks. These
+// properties pin each walk to the literal definition on `Assets`, on values drawn from a small key space (ADA plus 3
 // policies × 3 names) so that shared, missing and negative entries all occur.
 
 fn entry() -> Fuzzer<(Int, Int, Int)> {
@@ -101,10 +101,7 @@ fn to_assets(entries: List<(Int, Int, Int)>) -> Assets {
 }
 
 fn two_values() -> Fuzzer<(Assets, Assets)> {
-  fuzz.tuple(
-    fuzz.map(fuzz.list_between(entry(), 0, 8), to_assets),
-    fuzz.map(fuzz.list_between(entry(), 0, 8), to_assets),
-  )
+  fuzz.tuple(value_of(0, 8), value_of(0, 8))
 }
 
 /// The literal definition: `amount >= 0` and `balance − amount >= 0` for
@@ -121,36 +118,125 @@ fn within_by_definition(amount: Assets, balance: Assets) -> Bool {
 
 test prop_is_within_matches_definition((amount, balance) via two_values()) {
   and {
-    value.is_within(amount, balance) == within_by_definition(amount, balance),
-    value.is_within(amount, amount) == within_by_definition(amount, amount),
+    value.is_within(asset_list(amount), balance) == within_by_definition(
+      amount,
+      balance,
+    ),
+    value.is_within(asset_list(amount), amount) == within_by_definition(
+      amount,
+      amount,
+    ),
   }
 }
 
+/// Any list that is not in canonical form is rejected by R-PAY-01, even when
+/// its assets are within the balance: swapping two adjacent entries of a
+/// canonical list (policies, or asset names of one policy) breaks the order.
+test prop_is_within_rejects_unsorted_amount(amount via value_of(2, 8)) {
+  let entries = asset_list(amount)
+  let swapped_policies = when entries is {
+    [first, second, ..rest] -> Some([second, first, ..rest])
+    _ -> None
+  }
+  let swapped_names = when entries is {
+    [Pair(policy, [first, second, ..rest]), ..others] ->
+      Some([Pair(policy, [second, first, ..rest]), ..others])
+    _ -> None
+  }
+  let positive = assets.reduce(amount, True, fn(_, _, q, ok) { ok && q > 0 })
+  and {
+    // The canonical list passes exactly when the definition holds.
+    value.is_within(entries, amount) == positive,
+    when swapped_policies is {
+      Some(bad) -> !value.is_within(bad, amount)
+      None -> True
+    },
+    when swapped_names is {
+      Some(bad) -> !value.is_within(bad, amount)
+      None -> True
+    },
+  }
+}
+
+fn value_of(min: Int, max: Int) -> Fuzzer<Assets> {
+  fuzz.map(fuzz.list_between(entry(), min, max), to_assets)
+}
+
 fn three_values() -> Fuzzer<(Assets, Assets, Assets)> {
-  fuzz.tuple3(
-    fuzz.map(fuzz.list_between(entry(), 0, 8), to_assets),
-    fuzz.map(fuzz.list_between(entry(), 0, 8), to_assets),
-    fuzz.map(fuzz.list_between(entry(), 0, 8), to_assets),
-  )
+  fuzz.tuple3(value_of(0, 8), value_of(0, 8), value_of(0, 8))
 }
 
 /// The remainder checks of OP-RELEASE agree with computing
-/// `remainder = balance − amount` literally.
-test prop_remainder_checks_match_definition(
-  (actual, amount, balance) via three_values(),
+/// `remainder = balance − amount` literally, for any successor value, given a
+/// merchant value that matches `amount − releaseFee` (its non-ADA assets are
+/// those of `amount`, plus any ADA).
+test prop_remainder_matches_definition(
+  (successor, amount, balance) via three_values(),
 ) {
-  let remainder = assets.merge(balance, assets.negate(amount))
+  let expected = assets.merge(balance, assets.negate(amount))
+  let merchant = assets.add(
+    assets.without_lovelace(amount),
+    assets.ada_policy_id,
+    assets.ada_asset_name,
+    7,
+  )
   and {
-    value.matches_remainder(actual, amount, balance) == value.matches(
-      actual,
-      remainder,
+    value.matches_remainder(successor, merchant, asset_list(amount), balance) == value.matches(
+      successor,
+      expected,
     ),
-    // The remainder itself as the successor's value always matches.
-    value.matches_remainder(remainder, amount, balance) == value.matches(
-      remainder,
-      remainder,
+    value.matches_remainder(expected, merchant, asset_list(amount), balance) == value.matches(
+      expected,
+      expected,
     ),
-    value.is_spent_exactly(amount, balance) == assets.is_zero(remainder),
+    value.is_spent_exactly(asset_list(amount), balance) == assets.is_zero(
+      expected,
+    ),
+  }
+}
+
+fn four_values() -> Fuzzer<(Assets, Assets, Assets, Assets)> {
+  fuzz.tuple4(value_of(0, 8), value_of(0, 8), value_of(0, 8), value_of(0, 8))
+}
+
+/// For any merchant value, the remainder check of OP-RELEASE agrees with
+/// literally merging the merchant and successor values and matching the sum
+/// against the balance (non-ADA), with ADA compared separately.
+test prop_remainder_sum_matches_merge(
+  (successor, merchant, amount, balance) via four_values(),
+) {
+  let balance_data: Data = balance
+  value.matches_remainder(successor, merchant, asset_list(amount), balance) == and {
+    assets.lovelace_of(successor) + assets.lovelace_of(amount) >= assets.lovelace_of(
+      balance,
+    ),
+    assets.match(
+      assets.merge(merchant, successor),
+      balance_data,
+      fn(_, _) { True },
+    ),
+  }
+}
+
+fn value_and_fee() -> Fuzzer<(Assets, Int)> {
+  fuzz.tuple(value_of(0, 8), fuzz.int_between(0, 8))
+}
+
+/// The merchant's share and R-PAY-07 agree with their definitions on `Assets`.
+test prop_release_fee_matches_definition((amount, fee) via value_and_fee()) {
+  let share = assets.add(
+    amount,
+    assets.ada_policy_id,
+    assets.ada_asset_name,
+    -fee,
+  )
+  and {
+    value.merchant_share(asset_list(amount), fee) == asset_list(share),
+    value.lovelace_of(asset_list(amount)) == assets.lovelace_of(amount),
+    value.covers_release_fee(asset_list(amount), fee) == and {
+      assets.lovelace_of(amount) >= fee,
+      !assets.is_zero(share),
+    },
   }
 }
 

@@ -41,8 +41,12 @@ workspace dependency (not published). Transaction builders return **unsigned**
 CBOR. A failed pre-check throws a `ProtocolError` whose `anchor` names the broken
 rule. The owner's monitor (`scanInstrument`) reads the chain through a `ChainIndex`;
 the `/node` subpath provides one for Blockfrost-compatible indexers, and browser
-apps supply their own. `/node` (environment, role wallets, local state) is the
-CLI's support layer and assumes this folder's layout.
+apps supply their own. A monitor that scans repeatedly passes a `ScanCache`
+(`newScanCache()`): confirmed transactions and released or refunded escrows are
+read once. `/node` (environment, role wallets, local state) is the
+CLI's support layer and assumes this folder's layout. `/chain` exports only the
+hash chain (`HashChain`, `deriveSeed`), for Web Workers that must not load the
+transaction builders; `HashChain.fromLinks` takes the links they return.
 
 | Module | What it holds |
 |---|---|

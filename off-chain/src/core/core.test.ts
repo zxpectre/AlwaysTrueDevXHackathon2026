@@ -72,6 +72,17 @@ describe("chain derivation (R-OFF-10)", () => {
     expect(newNonce()).toHaveLength(32);
     expect(newNonce()).not.toBe(newNonce());
   });
+  it("HashChain.fromLinks keeps links derived elsewhere and checks their shape", () => {
+    const chain = HashChain.fromInput(base, 8);
+    const copy = HashChain.fromLinks([...chain.links]);
+    expect(copy).toBeInstanceOf(HashChain);
+    expect(copy.links).toEqual(chain.links);
+    expect(copy.length).toBe(8);
+    expect(copy.lock0).toBe(chain.lock0);
+    expect(copy.linkFor(chain.links[3]!, 2)).toBe(chain.links[5]);
+    expect(() => HashChain.fromLinks(chain.links.slice(0, 2))).toThrow(RangeError);
+    expect(() => HashChain.fromLinks([...chain.links.slice(0, 4), "zz"])).toThrow(RangeError);
+  });
   it("HashChain: x_(i-1) = H(x_i), lock is x_0, links move up by depth", () => {
     const chain = HashChain.fromInput(base, 8);
     expect(chain.links).toHaveLength(9);

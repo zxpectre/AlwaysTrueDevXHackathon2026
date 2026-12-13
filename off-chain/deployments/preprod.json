@@ -1,0 +1,107 @@
+{
+  "network": "preprod",
+  "networkId": 0,
+  "gcql": {
+    "scriptHash": "a312c31fee662901de1b31dd9579ed3be791d75846aa87507ccec288",
+    "config": {
+      "settingsPolicy": "c13d7763ed343cbf431390d2b0d7cdf7f607a784f893c576e99b792b",
+      "settingsAsset": "6763716c2d73657474696e6773",
+      "fallback": {
+        "treasury": {
+          "payment": {
+            "type": "key",
+            "hash": "b831b1b1d133ab5bb8d44264932b091c43d1f86cb0ba836335022e56"
+          },
+          "stake": {
+            "type": "key",
+            "hash": "6bf95c713b774133eef050c4c233a6e173fa4b01acdaf6ce6e932ad9"
+          }
+        },
+        "releaseFee": "2000000",
+        "sweepFee": "2000000"
+      }
+    },
+    "referenceScript": {
+      "txHash": "8da10e81d1e4835865c59f73e40807268ae383954bdfdc4e1bb8cfd6743a9d01",
+      "outputIndex": 0
+    }
+  },
+  "settings": {
+    "policyId": "c13d7763ed343cbf431390d2b0d7cdf7f607a784f893c576e99b792b",
+    "config": {
+      "seed": {
+        "txHash": "9bacd9787ee2b7d297f408808de1c7008658d3c08ef47039224d3155fb9bf1d5",
+        "outputIndex": 1
+      },
+      "proposeAuth": {
+        "type": "key",
+        "hash": "b831b1b1d133ab5bb8d44264932b091c43d1f86cb0ba836335022e56"
+      },
+      "applyAuth": {
+        "type": "key",
+        "hash": "b831b1b1d133ab5bb8d44264932b091c43d1f86cb0ba836335022e56"
+      },
+      "applyDelay": "60000",
+      "tokenName": "6763716c2d73657474696e6773"
+    },
+    "referenceScript": {
+      "txHash": "aaf60592136bc63fd6fa72b370350344a0fc9d9e55c95399bb3b26fdfdb0806b",
+      "outputIndex": 1
+    }
+  },
+  "deployTx": "aaf60592136bc63fd6fa72b370350344a0fc9d9e55c95399bb3b26fdfdb0806b",
+  "budget": {
+    "measuredAt": "2026-12-13T14:54:12.803Z",
+    "valueSize": 3872,
+    "limits": {
+      "maxTxExMem": "17500000",
+      "maxTxExSteps": "10000000000",
+      "maxTxSize": 16384,
+      "maxValSize": 5000
+    },
+    "operations": [
+      {
+        "operation": "OP-PAY",
+        "mem": "2657142",
+        "steps": "1172331329",
+        "txBytes": 6497
+      },
+      {
+        "operation": "OP-RELEASE",
+        "mem": "1597858",
+        "steps": "933995358",
+        "txBytes": 6587
+      },
+      {
+        "operation": "OP-REFUND-OWNER",
+        "mem": "201899",
+        "steps": "151263411",
+        "txBytes": 4321
+      },
+      {
+        "operation": "OP-REFUND-RESCUE",
+        "mem": "406527",
+        "steps": "227832906",
+        "txBytes": 4476
+      },
+      {
+        "operation": "OP-REFUND-ESCROW-THIRD",
+        "mem": "1363217",
+        "steps": "940547916",
+        "txBytes": 8425
+      },
+      {
+        "operation": "OP-REFUND-ESCROW-EARLY (owner)",
+        "mem": "1326998",
+        "steps": "922385873",
+        "txBytes": 8346
+      },
+      {
+        "operation": "OP-REFUND-ESCROW-LATE (merchant)",
+        "mem": "1392686",
+        "steps": "951637190",
+        "txBytes": 8466
+      }
+    ]
+  }
+}

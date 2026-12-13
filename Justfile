@@ -28,6 +28,23 @@ test-off-chain:
     @echo '{{BOLD + CYAN}}▶ off-chain · testing · Evolution SDK{{NORMAL}}'
     @just -f off-chain/Justfile test
 
+# --- Frontend (Vite + React) ---
+build-frontend: build-off-chain
+    @echo '{{BOLD + CYAN}}▶ frontend · building · Vite{{NORMAL}}'
+    @just -f frontend/Justfile build
+
+test-frontend: build-off-chain
+    @echo '{{BOLD + CYAN}}▶ frontend · testing · Vitest{{NORMAL}}'
+    @just -f frontend/Justfile test
+
+# Serve the web app (preprod by default; frontend/.env.example lists the settings).
+frontend:
+    @just -f frontend/Justfile dev
+
+# Serve the web app against the running Yaci devnet, with its test accounts as wallets.
+frontend-devnet:
+    @just -f frontend/Justfile dev-devnet
+
 # --- Off-chain wallet (GameChanger, secondary) ---
 # Not part of the aggregate build/test/clean: the main off-chain is Evolution SDK.
 # Runs on Preprod (pinned in off-chain-wallet/Justfile); the root .env is untouched.
@@ -85,18 +102,19 @@ gc *args:
     @just -f off-chain-wallet/Justfile "$@"
 
 # --- Aggregate tasks ---
-build: build-on-chain build-off-chain
+build: build-on-chain build-off-chain build-frontend
     @echo '{{BOLD + GREEN}}✓ Build complete{{NORMAL}}'
 
 # Build the blueprint first (consumers read ../blueprint/plutus.json), then run
 # each component's tests in role order. A fullstack `protocol` component is the
 # blueprint producer, so it builds and tests first.
-test: build-on-chain test-on-chain test-off-chain test-integration
+test: build-on-chain test-on-chain test-off-chain test-frontend test-integration
     @echo '{{BOLD + BLACK + BG_GREEN}}  ✓  All tests passed  {{NORMAL}}'
 
 clean:
     just -f on-chain/Justfile clean
     just -f off-chain/Justfile clean
     just -f devnet/Justfile clean
+    just -f frontend/Justfile clean
     rm -f blueprint/plutus.json
     @echo '{{BOLD + GREEN}}✓ Clean complete{{NORMAL}}'

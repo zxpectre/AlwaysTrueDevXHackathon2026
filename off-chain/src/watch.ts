@@ -44,6 +44,20 @@ export type OwnerSnapshot = {
   readonly review: OwnerReview;
 };
 
+/**
+ * What a monitor may keep between scans: confirmed transactions never change,
+ * and a released or refunded escrow stays so. Unknown transactions and open
+ * escrows are always read again.
+ */
+export type ScanCache = {
+  readonly txs: Map<Hex, ObservedTx>;
+  readonly outcomes: Map<string, EscrowOutcome>;
+};
+
+export const newScanCache = (): ScanCache => ({ txs: new Map(), outcomes: new Map() });
+
+const refKey = (ref: OutRef) => `${ref.txHash}#${ref.outputIndex}`;
+
 const outcomeOf = (actionType: string | undefined): EscrowOutcome => (actionType === "Release" ? "released" : "refunded");
 
 /**
@@ -59,9 +73,11 @@ export async function scanInstrument(input: {
   approvals: readonly Approval[];
   knownPolicies?: ReadonlySet<Hex>;
   now?: bigint;
+  /** Reuse confirmed transactions and final escrow outcomes across scans (see `newScanCache`). */
+  cache?: ScanCache;
 }): Promise<OwnerSnapshot> {
   const { contract, base, chain } = input;
-  const index = cachedIndex(input.index);
+  const index = cachedIndex(input.index, input.cache);
   const scriptHash = contract.scriptHash;
   const net = contract.networkId;
   const paramsAt = (i: number): InstrumentParams => withLock(base, chain.links[i]!);
@@ -92,7 +108,7 @@ export async function scanInstrument(input: {
 
   const recognized = recognizedPays(found, input.approvals);
   const pays: TrackedPay[] = await Promise.all(
-    found.map(async (pay) => ({ ...pay, recognized: recognized.has(pay.txHash), outcome: await escrowOutcome(contract, index, pay.escrow, pay.escrowRef) })),
+    found.map(async (pay) => ({ ...pay, recognized: recognized.has(pay.txHash), outcome: await escrowOutcome(contract, index, pay.escrow, pay.escrowRef, input.cache) })),
   );
 
   const review = reviewOwner({
@@ -106,28 +122,45 @@ export async function scanInstrument(input: {
 }
 
 /** Open while the escrow UTxO is unspent; otherwise refunded or released, by the spending action; unknown when no spender is found. */
-export async function escrowOutcome(contract: GcqlContract, index: ChainIndex, e: EscrowParams, ref: OutRef): Promise<EscrowOutcome> {
-  const observing = cachedIndex(index);
+export async function escrowOutcome(contract: GcqlContract, index: ChainIndex, e: EscrowParams, ref: OutRef, cache?: ScanCache): Promise<EscrowOutcome> {
+  const final = cache?.outcomes.get(refKey(ref));
+  if (final) return final;
+  const observing = cachedIndex(index, cache);
   const utxos = await contract.escrowUtxos(e);
   if (utxos.some((u) => sameOutRef(outRefOf(u), ref))) return "open";
   const history = await observing.addressTxs(toBech32(escrowAddress(contract.scriptHash, e), contract.networkId));
   for (const txHash of history) {
     if (txHash === ref.txHash) continue;
     const spender = (await observing.observedTx(txHash))?.scriptInputs.find((si) => sameOutRef(si.ref, ref));
-    if (spender) return outcomeOf(spender.action.type);
+    if (spender) {
+      const outcome = outcomeOf(spender.action.type);
+      cache?.outcomes.set(refKey(ref), outcome);
+      return outcome;
+    }
   }
   return "unknown";
 }
 
-/** A chain index that fetches and decodes each transaction once per scan. */
-function cachedIndex(index: ChainIndex): ChainIndex {
+/**
+ * A chain index that fetches and decodes each transaction once per scan, and
+ * keeps the confirmed ones in `cache` for later scans.
+ */
+function cachedIndex(index: ChainIndex, cache?: ScanCache): ChainIndex {
   if (cached.has(index)) return index;
   const seen = new Map<Hex, Promise<ObservedTx | undefined>>();
   const wrapped: ChainIndex = {
     addressTxs: (bech32) => index.addressTxs(bech32),
     observedTx: (txHash) => {
+      const kept = cache?.txs.get(txHash);
+      if (kept) return Promise.resolve(kept);
       let tx = seen.get(txHash);
-      if (!tx) seen.set(txHash, (tx = index.observedTx(txHash)));
+      if (!tx) {
+        tx = index.observedTx(txHash).then((observed) => {
+          if (observed) cache?.txs.set(txHash, observed);
+          return observed;
+        });
+        seen.set(txHash, tx);
+      }
       return tx;
     },
   };

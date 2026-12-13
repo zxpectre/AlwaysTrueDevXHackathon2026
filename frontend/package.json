@@ -1,0 +1,39 @@
+{
+  "name": "gc-card-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "config": "node build-config.mjs",
+    "dev": "node build-config.mjs && vite --port 5173",
+    "build": "node build-config.mjs && tsc --noEmit -p . && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@evolution-sdk/aiken-uplc": "^2.0.19",
+    "@evolution-sdk/evolution": "^0.5.19",
+    "@noble/hashes": "^2.4.0",
+    "@scure/bip39": "^2.4.0",
+    "gcql": "file:../off-chain",
+    "jsqr": "^1.4.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "uqr": "^0.1.3"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^22.20.7",
+    "@types/react": "^18.3.32",
+    "@types/react-dom": "^18.3.7",
+    "@vitejs/plugin-react": "^6.3.1",
+    "fake-indexeddb": "^6.2.9",
+    "jsdom": "^31.0.1",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.1",
+    "vite-plugin-wasm": "^3.6.0",
+    "vitest": "^5.1.2"
+  }
+}

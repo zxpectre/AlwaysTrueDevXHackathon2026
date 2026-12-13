@@ -7,7 +7,7 @@ import { instrumentAddress } from "./core/address.js";
 import type { Approval } from "./core/monitor.js";
 import { lovelace } from "./core/value.js";
 import { ADA, deployScenario, type Scenario, TEST_POLICY } from "./testing/scenario.test-kit.js";
-import { escrowRefundLink, recoveryLink, scanInstrument } from "./watch.js";
+import { type ChainIndex, escrowRefundLink, newScanCache, recoveryLink, scanInstrument } from "./watch.js";
 
 const TIMEOUT = 60_000;
 
@@ -19,6 +19,27 @@ async function scan(s: Scenario, approvals: Approval[] = []) {
 const approval = (s: Scenario, ada: bigint, i = 0): Approval => ({ lock: s.chain.links[i]!, merchant: s.merchant.address, maxAmount: lovelace(ada * ADA) });
 
 describe("owner monitor", () => {
+  it("with a scan cache, reads each confirmed transaction once and keeps a final outcome", async () => {
+    const s = await deployScenario();
+    const p = await s.fund();
+    const pay = await s.as(s.merchant).pay({ terminalPolicy: TEST_POLICY, params: p, link: s.chain.links[1]!, merchantAddr: s.merchant.address, amount: lovelace(5n * ADA) });
+    s.submit(pay);
+    s.advance(pay.escrow.creditUntil - s.now() + 2_000n);
+    s.submit(await s.as(s.third).release({ escrow: pay.escrow }));
+    const reads: string[] = [];
+    const counting: ChainIndex = { addressTxs: (a) => s.em.index.addressTxs(a), observedTx: (h) => (reads.push(h), s.em.index.observedTx(h)) };
+    const cache = newScanCache();
+    const run = () => scanInstrument({ contract: s.as(s.owner), index: counting, base: s.params(), chain: s.chain, approvals: [approval(s, 5n)], now: s.now(), cache });
+    const first = await run();
+    const firstReads = reads.length;
+    expect(firstReads).toBeGreaterThan(0);
+    const second = await run();
+    expect(reads.length).toBe(firstReads);
+    expect(second.pays.map((x) => x.outcome)).toEqual(["released"]);
+    expect(second).toEqual(first);
+    expect([...cache.outcomes.values()]).toEqual(["released"]);
+  }, TIMEOUT);
+
   it("follows a recognized Pay without acting, and sees it released", async () => {
     const s = await deployScenario();
     const p = await s.fund();

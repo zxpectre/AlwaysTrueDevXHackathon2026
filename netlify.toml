@@ -1,0 +1,22 @@
+# Netlify: the static web app (frontend/dist) plus the read-only indexer proxy
+# (netlify/functions/chain.mjs). Set CARDANO_NETWORK, CARDANO_UPSTREAM_URL,
+# CARDANO_API_KEY and (optionally) GA_TOKEN in the site's environment.
+[build]
+  command = "cd off-chain && npm ci && npm run build && cd ../frontend && npm ci && npm run build"
+  publish = "frontend/dist"
+  functions = "netlify/functions"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+[[redirects]]
+  from = "/api/chain/*"
+  to = "/.netlify/functions/chain/:splat"
+  status = 200
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "no-referrer"
+    Permissions-Policy = "camera=(self), nfc=(self)"

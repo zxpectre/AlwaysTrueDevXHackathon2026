@@ -32,5 +32,6 @@ export * from "./budget.js";
 export * from "./contract.js";
 export * from "./deployment.js";
 export * from "./evaluator.js";
+export * from "./indexer.js";
 export * from "./txview.js";
 export * from "./watch.js";

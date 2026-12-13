@@ -11,6 +11,8 @@ AlwaysTrueDevXHackathon2026/
 ├── on-chain/                   # Aiken
 ├── off-chain/                  # Evolution SDK (TypeScript), main off-chain
 ├── off-chain-wallet/           # GameChanger wallet (TypeScript), secondary off-chain on Preprod
+├── frontend/                   # Web app (Vite + React + TypeScript)
+├── netlify/functions/          # Read-only indexer proxy for the web app
 ├── devnet/                     # Yaci DevKit (TypeScript)
 ├── blueprint/                  # CIP-57 Plutus blueprint (drop or build plutus.json here)
 ├── spec/                       # Protocol specification (plain Markdown)
@@ -81,6 +83,19 @@ just build-off-chain-wallet
 just test-off-chain-wallet
 just -f off-chain-wallet/Justfile help
 ```
+
+## Web app: GC Card
+
+`frontend/` is the GC Card web app (Vite + React + TypeScript), built on the off-chain library. Owners create a card wallet, write cards (NFC or QR), fund the active card and refund payments they do not recognize; merchants type a price, read a card and collect after the refund window. Browser wallets connect through CIP-30.
+
+```bash
+cp frontend/.env.example frontend/.env   # set CARDANO_UPSTREAM_URL and CARDANO_API_KEY (or DEMETER_API_KEY in the root .env)
+just frontend                            # http://localhost:5173/app/ on preprod
+just frontend-devnet                     # against the running Yaci devnet (just up; just deploy)
+just test-frontend
+```
+
+The provider key stays on the server: the browser reads the chain through `netlify/functions/chain.mjs`, a read-only GET proxy (allow-listed paths, CORS for the site's origin, per-IP rate limit). Transactions are built and evaluated in the browser and submitted by the user's wallet. `netlify.toml` deploys the site and the proxy; `.github/workflows/pages.yml` publishes the static site to GitHub Pages.
 
 ## Devnet: Yaci DevKit
 

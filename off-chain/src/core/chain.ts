@@ -90,6 +90,17 @@ export class HashChain {
     this.links = links;
   }
 
+  /**
+   * A chain from links already derived elsewhere (e.g. a Web Worker), `x_0 … x_n`.
+   * Only the shape is checked; the caller vouches that `links[i] = H(links[i+1])`.
+   */
+  static fromLinks(links: readonly Hex[]): HashChain {
+    if (links.length < 3 || !links.every(isLink)) throw new RangeError("A chain needs at least 3 links of 32 bytes");
+    const chain: HashChain = Object.create(HashChain.prototype);
+    Object.assign(chain, { links, length: links.length - 1 });
+    return chain;
+  }
+
   static fromInput(input: SeedInput, length = DEFAULT_CHAIN_LENGTH): HashChain {
     return new HashChain(deriveSeed(input), length);
   }

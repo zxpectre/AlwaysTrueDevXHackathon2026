@@ -8,7 +8,8 @@
 # Blockfrost-compatible API at http://localhost:8080/api/v1/). Two entry points:
 #
 #   just test   SELF-CONTAINED: starts a throwaway devnet, runs the integration
-#               test against it, then tears it down — all in one command, no
+#               test, the off-chain tests and the off-chain end-to-end suite
+#               against it, then tears it down — all in one command, no
 #               `just dev` needed first. If yaci-devkit isn't installed it skips
 #               and passes, so CI without it stays green.
 #   just dev    start a PERSISTENT devnet (for iterating with off-chain

@@ -5,18 +5,17 @@ The web app of the protocol in [`../PROTOCOL.md`](../PROTOCOL.md). One page serv
 - **Owner (Cards tab):** create a card wallet, write cards to NFC tags or show them as QR codes, fund the active card, follow every payment, refund the ones the owner does not recognize, and lock a card.
 - **Merchant (Charge tab, `?mode=charge`):** type a price, read a card, check it, charge it, and collect once the refund window ends (or refund the customer).
 
-The app builds and evaluates every transaction in the browser with the off-chain library (`gcql`, `../off-chain`). The user's own wallet (CIP-30) pays the network fee, signs and submits. Nothing that can move funds runs on a server.
+The app plans every operation in the browser with the off-chain library (`gcql`, `../off-chain`): parameters, redeemers, settlement markers, validity ranges and amounts. GameChanger Wallet receives that plan as a GCScript intent, builds and evaluates the transaction, shows it to the user, signs and submits it. The app runs on Cardano Preprod only. Nothing that can move funds runs on a server.
 
 ## Run
 
 ```bash
 cp .env.example .env     # CARDANO_NETWORK, CARDANO_UPSTREAM_URL, CARDANO_API_KEY
 just frontend            # from the repository root: http://localhost:5173/app/ (preprod by default)
-just frontend-devnet     # against the local Yaci devnet (just up; just deploy)
 just test-frontend       # type-check, unit and component tests
 ```
 
-Without `CARDANO_UPSTREAM_URL`, the dev server builds the Demeter URL from `DEMETER_API_KEY` in the root `.env`. On devnet, `vite dev` also lists the CLI's test accounts (owner, merchant) as wallets; the dev server signs for them. That hook never exists in a build.
+Without `CARDANO_UPSTREAM_URL`, the dev server builds the Demeter Preprod URL from `DEMETER_API_KEY` in the root `.env`. The project uses pnpm.
 
 ## Architecture
 
@@ -24,13 +23,12 @@ Without `CARDANO_UPSTREAM_URL`, the dev server builds the Demeter URL from `DEME
 frontend/
 ├── index.html, app/index.html  # landing page and the app (meta tags, config.js)
 ├── build-config.mjs            # writes public/app/config.js (public values only) and copies the deployment record
-├── vite.config.ts              # React, WASM evaluator, indexer proxy as dev middleware, devnet test wallets
-├── dev/                        # devnet test wallets (dev server only)
+├── vite.config.ts              # React, WASM evaluator, indexer proxy as dev middleware
 └── src/
     ├── config/     # getConfig(), network constants, windows, limits, storage prefix
     ├── domain/     # framework-neutral rules: money, card payload, secret and chain, vault, card states, storage
     ├── services/   # chain-facing work: network session, transactions, terminal checks, monitor, NFC, QR, analytics
-    ├── wallet/     # wallet providers: CIP-30 browser wallets (and devnet test accounts in dev)
+    ├── gc/         # GameChanger Wallet: intents, their arguments (plans), transport, result checks
     ├── state/      # persisted app state (reducer), runtime session (network, opened secrets, monitor)
     ├── ui/         # widgets of the design system: sheet, slide to confirm, keypad, segmented, timeline, rows
     ├── views/      # Cards, Charge, History, Settings, Onboarding, Wallets, NFC, Connect
@@ -50,11 +48,18 @@ The browser never holds an indexer key. It reads through `../netlify/functions/c
 
 The same function runs as Vite middleware in development. Transactions never pass through it: the wallet submits them.
 
-### Wallets
+### Wallet: GameChanger Wallet
 
-A `WalletProvider` connects and returns a `ConnectedWallet`: its address, a client bound to the wallet's UTxOs, and `signAndSubmit`. The registry lists every CIP-30 wallet found in `window.cardano` (deduplicated by name). GameChanger Wallet is planned as one more provider in that list.
+Every wallet action is a GCScript intent run by GameChanger Wallet (`src/gc/`):
 
-The user picks two roles once: the **funding** wallet (pays deposits and owner fees) and the **payout** wallet (receives merchant payments). Both are remembered and reconnected silently.
+- `intents.ts`: one exported function per intent, named after it (`connect`, `prepareWallet`, `fund`, `pay`, `release`, `refundOwner`, `refundRescue`, `escrowRefundOwnerEarly`/`Late`, `escrowRefundMerchantEarly`/`Late`, `escrowRefundThird`). Intents hold no deployment value: everything comes from their arguments. The protocol script is spent by reference with its `scriptSize`; protocol outputs carry no datum and no reference script; settlements carry the marker of the spent input.
+- `plan.ts`: the arguments of each intent, computed with the library (the same checks as the library's own builders: link depth, owner windows, R-OFF-01, accounting, validity ranges with room for a wallet tip behind the local clock). Amounts travel as decimal strings.
+- `transport.ts`: the wallet URL (encoded, then decoded back and compared before use) and the result that returns to the app (`?result=`), handed over to the tab that launched the run when the result opens in a new tab.
+- `returns.ts`: a result is untrusted input. It must name one intent, match a launched run of that intent and wallet, and report its transaction; anything else is ignored.
+
+A run is stored before the wallet opens, so a redirect or a reload loses nothing; its arguments are rebuilt, never stored. "Submitted" is not "confirmed": the monitor confirms every reported transaction on chain. A run with no answer is reconciled from the chain (a charge is found by its escrow address) and is never resubmitted.
+
+The user links two roles once with the `connect` intent: the **funding** wallet (pays deposits and owner fees) and the **payout** wallet (receives merchant payments). Contract transactions need collateral in a UTxO of its own: "Prepare for contracts" splits the wallet's funds once (`prepareWallet`).
 
 ### Card wallets and secrets
 
@@ -98,7 +103,7 @@ Unlocking or importing a wallet derives its 65,536 links in a Web Worker (`domai
 | Collect | Merchant | `OP-RELEASE` after `creditUntil` |
 | Refund | Merchant | Merchant escrow refund |
 
-Each goes through `session.runTx`: it resolves the role's wallet, builds and evaluates locally, has the wallet sign and submit, records the activity, and maps failures to one line for the user.
+Each goes through `session.launch`: it plans the intent with the role's wallet, stores the run, and shows a sheet with the wallet link. The wallet's result records the activity; failures map to one line for the user. The fallback fees (2 ADA) apply to every Pay and rescue; an escrow's settlement uses the fees it recorded. Early refunds end at `cancelUntil`; late refunds and Release start one slot after their deadline, and every lower bound leaves room for a wallet tip behind the local clock.
 
 ## Protocol rules the app applies
 
@@ -107,7 +112,7 @@ Each goes through `session.runTx`: it resolves the role's wallet, builds and eva
 | R-OFF-01: links only for escrows of the owner's own confirmed Pays; the terminal follows only its own Pays | `services/ops.ts` (`refundPayment` offers only the Pay's own position), `services/terminal.ts`, `state/model.ts` |
 | R-OFF-05: minimum first load in a single deposit | `views/Cards.tsx` (`FUND_MINIMUM`), `services/ops.ts` |
 | R-OFF-06: deployment checked against the chain before any address is shown | `services/network.ts` (`openNetwork`) |
-| R-OFF-08: local evaluation and collateral return | the library builders used by `services/ops.ts` |
+| R-OFF-08: evaluation and collateral | GameChanger Wallet evaluates before signing; `prepareWallet` keeps a collateral UTxO apart |
 | R-OFF-09: deposits only to the active card; value at a burned position raises "Recover now" | `views/Cards.tsx`, `domain/cards.ts` |
 | R-OFF-10: chain seed from the master secret, wallet index and network | `domain/secret.ts` |
 | R-OFF-11: refund windows of at least 1 hour with 30 minutes between them | `views/Wallets.tsx` (`windowsValid`) |
@@ -116,8 +121,8 @@ Each goes through `session.runTx`: it resolves the role's wallet, builds and eva
 
 ### Deliberate departures
 
-- **Refunds need a tap (R-OFF-16).** A browser wallet asks the user to sign each transaction, so an unrecognized Pay raises a notice, a reminder and a "Recover now" button instead of an automatic refund.
-- **Quick test windows (R-OFF-11).** On testnets only, a wallet can use 30 s / 60 s windows to try the whole cycle in a minute. The library refuses them on mainnet.
+- **Refunds need a tap (R-OFF-16).** The wallet asks the user to sign each transaction, so an unrecognized Pay raises a notice, a reminder and a "Recover now" button instead of an automatic refund.
+- **Quick test windows (R-OFF-11).** On Preprod only, a wallet can use short windows to try the whole cycle in minutes; the `fund` intent refuses them on any other network.
 - **Nonce (R-OFF-10).** The nonce is derived from the secret and the wallet index instead of drawn at random, so the 24 words restore every card. Starting over means a new wallet index, which gives a new chain.
 
 ## Configuration
@@ -126,7 +131,7 @@ Each goes through `session.runTx`: it resolves the role's wallet, builds and eva
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `CARDANO_NETWORK` | `preprod` | `mainnet`, `preprod`, `preview` or `devnet` |
+| `CARDANO_NETWORK` | `preprod` | `preprod` only; any other value fails the build |
 | `CARDANO_API_URL` | `/.netlify/functions/chain` | the read proxy (absolute URL for GitHub Pages) |
 | `GA_TOKEN` | empty | Google Analytics 4 id; empty means no analytics script at all |
 | `GC_DEPLOYMENT_URL`, `GC_EXPLORER_URL` | per network | overrides |
@@ -138,7 +143,7 @@ The proxy reads `CARDANO_UPSTREAM_URL`, `CARDANO_API_KEY`, `CORS_ORIGINS` and `R
 `just test-frontend` type-checks and runs Vitest (jsdom):
 
 - domain: money parsing without floats, payload round trips, secret and chain determinism, vault lockout, card states and warnings, write batches;
-- services: charge amounts, owner notices, error mapping;
-- wallet: CIP-30 network check, address conversion, signing and submission;
-- state and UI: reducer, persistence version gate, keypad, slide to confirm, language switch, onboarding;
+- services: owner notices, error mapping;
+- gc: plans reproduce confirmed Preprod transactions byte for byte (Plutus Data, CBOR, stake credentials, markers, accounting), escrow refund ranges, R-OFF-01, intent structure, result checks; with `GC_SCHEMA_FILE` set, every intent is validated against the wallet's GCScript schema;
+- state and UI: reducer, runs, persistence version gate and migration, keypad, slide to confirm, language switch, onboarding;
 - deployment: proxy allow-list, CORS and rate limit, `config.js` without keys, no analytics without a token.

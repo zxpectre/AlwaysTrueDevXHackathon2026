@@ -15,8 +15,6 @@ import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv, type Plugin } from "vite";
 import wasm from "vite-plugin-wasm";
 
-import { devWallet } from "./dev/devWallet";
-
 const FUNCTION_PATH = "/.netlify/functions/chain";
 
 /** Serve the proxy function inside the dev server. */
@@ -45,11 +43,10 @@ export default defineConfig(({ mode }) => {
   // Convenience for `just frontend`: without an upstream of its own, the dev
   // proxy reuses the project's Demeter key from the root .env (server side only).
   const root = loadEnv(mode, resolve(import.meta.dirname, ".."), "");
-  const network = env.CARDANO_NETWORK || "preprod";
-  if (!env.CARDANO_UPSTREAM_URL && root.DEMETER_API_KEY && network !== "devnet") env.CARDANO_UPSTREAM_URL = `https://${root.DEMETER_API_KEY}.cardano-${network}.blockfrost-m1.demeter.run/api/v0`;
+  if (!env.CARDANO_UPSTREAM_URL && root.DEMETER_API_KEY) env.CARDANO_UPSTREAM_URL = `https://${root.DEMETER_API_KEY}.cardano-preprod.blockfrost-m1.demeter.run/api/v0`;
   return {
     base: "./",
-    plugins: [react(), wasm(), chainFunction(env), devWallet(network)],
+    plugins: [react(), wasm(), chainFunction(env)],
     worker: { format: "es" },
     resolve: { dedupe: ["@evolution-sdk/evolution", "@evolution-sdk/aiken-uplc", "@noble/hashes", "effect"] },
     build: {

@@ -51,9 +51,7 @@ describe("config.js", () => {
     await expect(buildConfig({ CARDANO_NETWORK: "testnet" })).rejects.toThrow();
     expect(parseDotenv("# c\nA=1\nB='two'\n")).toEqual({ A: "1", B: "two" });
   });
-  it("reads the devnet slot timing from its genesis", async () => {
-    const chain = { networkMagic: 42, epochLength: 500, zeroTime: "1", zeroSlot: "0", slotLength: 1000 };
-    const config = (await buildConfig({ CARDANO_NETWORK: "devnet" }, { fetchDevnetChain: async () => chain })) as { chain?: unknown };
-    expect(config.chain).toEqual(chain);
+  it("runs on Preprod only", async () => {
+    for (const network of ["mainnet", "preview", "devnet"]) await expect(buildConfig({ CARDANO_NETWORK: network })).rejects.toThrow();
   });
 });

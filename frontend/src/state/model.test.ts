@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { fromJson, toJson } from "../domain/storage";
-import { type CardWallet, initialState, isCompatible, type MerchantPayment, reducer } from "./model";
+import { type CardWallet, initialState, migrate, type MerchantPayment, reducer } from "./model";
 
 const wallet = (id: string, archived = false): CardWallet => ({
   id,
@@ -49,7 +49,29 @@ describe("app state", () => {
     const s = reducer(start, { type: "wallet/add", wallet: wallet("a") });
     const back = fromJson(toJson(s));
     expect(back).toEqual(s);
-    expect(isCompatible(back)).toBe(true);
-    expect(isCompatible({ ...s, version: 999 })).toBe(false);
+    expect(migrate(back)).toEqual(s);
+    expect(migrate({ ...s, version: 999 })).toBeUndefined();
+    expect(migrate(null)).toBeUndefined();
+  });
+
+  it("keeps a version 1 state but its browser-extension wallet links", () => {
+    const s = reducer(start, { type: "wallet/add", wallet: wallet("a") });
+    const { runs: _runs, ...v1 } = { ...s, version: 1, funding: { providerId: "x", name: "X", address: "addr_test1" } };
+    const migrated = migrate(v1)!;
+    expect(migrated.version).toBe(s.version);
+    expect(migrated.wallets).toEqual(s.wallets);
+    expect(migrated.runs).toEqual([]);
+    expect(migrated.funding).toBeUndefined();
+  });
+
+  it("records runs once and updates their status", () => {
+    const run = { runId: "r", intent: "pay" as const, key: "pay:x", createdAt: 1, expiresAt: 2, status: "launched" as const, effect: { kind: "prepare" as const } };
+    let s = reducer(start, { type: "run/add", run });
+    s = reducer(s, { type: "run/add", run });
+    expect(s.runs).toHaveLength(1);
+    s = reducer(s, { type: "run/update", runId: "r", patch: { status: "done", txHash: "ab" } });
+    expect(s.runs[0]).toMatchObject({ status: "done", txHash: "ab" });
+    s = reducer(s, { type: "linked", role: "payout", wallet: { address: "addr_test1", paymentKeyHash: "ab", connectedAt: 1 } });
+    expect(s.payout?.address).toBe("addr_test1");
   });
 });

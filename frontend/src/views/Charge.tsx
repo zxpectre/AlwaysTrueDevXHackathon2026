@@ -3,27 +3,26 @@
 import { lovelaceOf } from "gcql";
 import { useEffect, useRef, useState } from "react";
 
-import { MAX_ACCEPTED_CREDIT_WINDOW } from "../config";
 import { ada, formatAda, formatDateTime, formatTime, parseAda, shortAddress } from "../domain/money";
 import { type CardPayload, paramsOf, payloadFromFragment, payloadFromQr } from "../domain/payload";
 import { track } from "../services/analytics";
 import { hasNfc, readTag } from "../services/nfc";
 import { chargeCard, collect, refundAsMerchant } from "../services/ops";
 import { decodeFrame } from "../services/qr";
-import { chargeAmount, checkCard, currentFees, netReceived, priceSplit, type RefusalReason } from "../services/terminal";
+import { checkCard, currentFees, netReceived, priceSplit, type RefusalReason } from "../services/terminal";
 import type { MerchantPayment, PaymentStatus } from "../state/model";
 import { useSession } from "../state/session";
 import { type Translate, useStore } from "../state/store";
 import { Icon } from "../ui/Icon";
 import { ActivityRow, Keypad, Sheet, SlideToConfirm, Timeline } from "../ui/widgets";
 
-type Stage = { kind: "idle" } | { kind: "reading" } | { kind: "scanning" } | { kind: "checking" } | { kind: "refused"; reason: RefusalReason } | { kind: "confirm"; card: CardPayload; readId: string } | { kind: "sent"; txHash: string };
+type Stage = { kind: "idle" } | { kind: "reading" } | { kind: "scanning" } | { kind: "checking" } | { kind: "refused"; reason: RefusalReason } | { kind: "confirm"; card: CardPayload; readId: string } | { kind: "waiting"; readId: string } | { kind: "sent"; txHash: string };
 
 const STEP: Record<PaymentStatus, number> = { sent: 0, confirming: 1, available: 2, collected: 3, refunded: 2, failed: 0 };
 
 export function ChargeScreen({ onConnect }: { onConnect: () => void }) {
-  const { t, state, lang, dispatch } = useStore();
-  const { net, walletFor, runTx, refreshPayments } = useSession();
+  const { t, state, lang } = useStore();
+  const { net, launch, refreshPayments } = useSession();
   const [text, setText] = useState("");
   const [stage, setStage] = useState<Stage>({ kind: "idle" });
   const [releaseFee, setReleaseFee] = useState<bigint>();
@@ -33,7 +32,7 @@ export function ChargeScreen({ onConnect }: { onConnect: () => void }) {
   const preset = useRef<CardPayload | undefined>(payloadFromFragment(location.hash));
 
   useEffect(() => {
-    if (net.kind === "ready") void currentFees(net.session).then((f) => setReleaseFee(f.releaseFee)).catch(() => undefined);
+    if (net.kind === "ready") setReleaseFee(currentFees(net.session).releaseFee);
   }, [net]);
   useEffect(() => () => abort.current?.abort(), []);
 
@@ -51,7 +50,7 @@ export function ChargeScreen({ onConnect }: { onConnect: () => void }) {
 
   const start = async () => {
     if (!valid) return;
-    if (!(await walletFor("payout"))) return onConnect();
+    if (!state.payout) return onConnect();
     track("payment_started");
     if (preset.current) {
       const card = preset.current;
@@ -74,23 +73,20 @@ export function ChargeScreen({ onConnect }: { onConnect: () => void }) {
   const charge = async (card: CardPayload, readId: string) => {
     if (!split) return;
     setBusy(true);
-    let result: Awaited<ReturnType<typeof chargeCard>> | undefined;
-    const txHash = await runTx(
-      { role: "payout", type: "charge", amount: split.total },
-      async (s, wallet) => {
-        result = await chargeCard(s, wallet, { params: paramsOf(card), link: card.link, amount: chargeAmount(split.total), policy: { maxCreditWindow: MAX_ACCEPTED_CREDIT_WINDOW, minLovelace: split.total } });
-        return result.txHash;
-      },
-      onConnect,
-    );
+    const started = await launch("payout", (s, ctx) => chargeCard(s, ctx, { params: paramsOf(card), link: card.link, amount: split.total, readId }), onConnect);
     setBusy(false);
-    if (txHash && result) {
-      dispatch({ type: "payment/add", payment: { txHash, readId, escrow: result.escrow, escrowRef: result.escrowRef, status: "sent", submittedAt: Date.now() } });
-      track("payment_completed");
-      setText("");
-      setStage({ kind: "sent", txHash });
-    }
+    if (started) setStage({ kind: "waiting", readId });
   };
+
+  // The charge is shown as sent once the wallet reports its transaction (or the chain shows its escrow).
+  const waitingFor = stage.kind === "waiting" ? stage.readId : undefined;
+  const sent = waitingFor ? state.payments.find((p) => p.readId === waitingFor) : undefined;
+  useEffect(() => {
+    if (!sent) return;
+    track("payment_completed");
+    setText("");
+    setStage({ kind: "sent", txHash: sent.txHash });
+  }, [sent]);
 
   const available = state.payments.filter((p) => p.status === "available");
 
@@ -140,10 +136,9 @@ export function ChargeScreen({ onConnect }: { onConnect: () => void }) {
               type="button"
               className="text-button"
               onClick={async () => {
-                for (const p of available) {
-                  const tx = await runTx({ role: "payout", type: "collect", amount: netReceived(p) }, (s, wallet) => collect(s, wallet, p.escrow), onConnect);
-                  if (tx) dispatch({ type: "payment/update", txHash: p.txHash, patch: { status: "collected", closingTx: tx } });
-                }
+                // One wallet run per payment: the next one is offered once this one is reported.
+                const next = available.find((p) => !p.closingTx);
+                if (next) await launch("payout", (s, ctx) => collect(s, ctx, next), onConnect);
               }}
             >
               {t("charge.collectAll", { count: available.length, amount: ada(available.reduce((s, p) => s + netReceived(p), 0n), lang) })}
@@ -229,21 +224,18 @@ function statusLabel(p: MerchantPayment, t: Translate, lang: string): string {
 
 /** One payment: its timeline and the Collect / Refund actions. */
 function PaymentSheet({ txHash, onClose, onConnect }: { txHash: string; onClose: () => void; onConnect: () => void }) {
-  const { t, state, lang, dispatch } = useStore();
-  const { runTx } = useSession();
+  const { t, state, lang } = useStore();
+  const { launch } = useSession();
   const [busy, setBusy] = useState(false);
   const p = state.payments.find((x) => x.txHash === txHash);
   if (!p) return null;
   const final = p.status === "collected" || p.status === "refunded";
+  // A closing transaction was reported: the chain decides before another one is offered.
+  const closing = !final && p.closingTx !== undefined;
   const act = async (kind: "collect" | "refund") => {
     setBusy(true);
-    const tx = await runTx(
-      { role: "payout", type: kind, amount: kind === "collect" ? netReceived(p) : lovelaceOf(p.escrow.amount) },
-      (s, wallet) => (kind === "collect" ? collect(s, wallet, p.escrow) : refundAsMerchant(s, wallet, p.escrow)),
-      onConnect,
-    );
+    await launch("payout", (s, ctx) => (kind === "collect" ? collect(s, ctx, p) : refundAsMerchant(s, ctx, p)), onConnect);
     setBusy(false);
-    if (tx) dispatch({ type: "payment/update", txHash: p.txHash, patch: { status: kind === "collect" ? "collected" : "refunded", closingTx: tx } });
   };
   return (
     <Sheet title={t("charge.lastCharge")} onClose={onClose}>
@@ -256,7 +248,11 @@ function PaymentSheet({ txHash, onClose, onConnect }: { txHash: string; onClose:
         current={STEP[p.status]}
         steps={p.status === "refunded" ? [t("status.sent"), t("status.confirming"), t("status.refunded")] : [t("status.sent"), t("status.confirming"), t("status.available", { time: formatTime(p.escrow.creditUntil, lang) }), t("status.collected")]}
       />
-      {!final ? (
+      {closing ? (
+        <p className="inline-message" role="status">
+          {t("charge.closing")}
+        </p>
+      ) : !final ? (
         <div className="wallet-actions">
           <button type="button" className="secondary-button" disabled={busy || p.status === "available"} onClick={() => void act("refund")}>
             {t("charge.refund")}

@@ -29,7 +29,7 @@ component's full license text is available in its own distribution and repositor
 | Component | Use | License | Copyright |
 |---|---|---|---|
 | [Evolution SDK](https://github.com/IntersectMBO/evolution-sdk) (`@evolution-sdk/evolution`) | Transaction building and submission (`off-chain/`). | MIT | Copyright (c) 2025 No Witness Labs |
-| [GameChanger](https://www.npmjs.com/package/@gamechanger-finance/gc) (`@gamechanger-finance/gc`) 1.2.6 | Wallet integration (`off-chain-wallet/`). | MIT | GameChanger Finance |
+| [GameChanger](https://www.npmjs.com/package/@gamechanger-finance/gc) (`@gamechanger-finance/gc`) 1.2.6 | Wallet integration (`off-chain-wallet/`, `frontend/`). | MIT | GameChanger Finance |
 | [Yaci DevKit](https://github.com/bloxbean/yaci-devkit) | Local devnet for integration tests (tool; not distributed). | MIT | Copyright (c) 2025 BloxBean |
 | [dotenv](https://github.com/motdotla/dotenv) | Environment loading. | BSD-2-Clause | Copyright (c) 2015, Scott Motte |
 | [Express](https://github.com/expressjs/express) 5 | Local HTTP server (`off-chain-wallet/`). | MIT | Copyright (c) 2009-2014 TJ Holowaychuk; 2013-2014 Roman Shtylman; 2014-2015 Douglas Christopher Wilson |

@@ -3,7 +3,7 @@
 import { checkOwnerWindows, type Hex, instrumentAddress, toBech32 } from "gcql";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { isTestnet, LOCKOUT_ATTEMPTS, NAME_MAX, networkIdOf, PASSCODE_LENGTH, WINDOW_PRESETS, type WindowPreset } from "../config";
+import { LOCKOUT_ATTEMPTS, NAME_MAX, networkIdOf, PASSCODE_LENGTH, WINDOW_PRESETS, type WindowPreset } from "../config";
 import { formatTime } from "../domain/money";
 import { generateSecret, secretOf, walletChainAsync, wordsOf } from "../domain/secret";
 import { createPrfCredential, hasWebAuthn, sealWithPasscode, sealWithPrf } from "../domain/vault";
@@ -23,14 +23,14 @@ export const validName = (name: string, others: readonly CardWallet[]): boolean 
   return n.length >= 1 && n.length <= NAME_MAX && !others.some((w) => w.name.toLowerCase() === n.toLowerCase());
 };
 
-/** Refund windows: a preset or custom minutes, checked against R-OFF-11 unless the quick test preset is used on a testnet. */
+/** Refund windows: a preset or custom minutes, checked against R-OFF-11 unless the quick test preset is used (Preprod only). */
 function WindowPicker({ value, onChange }: { value: Windows; onChange: (w: Windows) => void }) {
-  const { t, config } = useStore();
+  const { t } = useStore();
   const [free, setFree] = useState(String(value.cancelWindow / MINUTE));
   const [available, setAvailable] = useState(String(value.creditWindow / MINUTE));
   const presets: { value: WindowPreset; label: string }[] = [
     { value: "standard", label: t("wallets.window.standard") },
-    ...(isTestnet(config.network) ? [{ value: "quick" as const, label: t("wallets.window.quick") }] : []),
+    { value: "quick", label: t("wallets.window.quick") },
     { value: "custom", label: t("wallets.window.custom") },
   ];
   const custom = (f: string, a: string) => {

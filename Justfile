@@ -37,13 +37,9 @@ test-frontend: build-off-chain
     @echo '{{BOLD + CYAN}}▶ frontend · testing · Vitest{{NORMAL}}'
     @just -f frontend/Justfile test
 
-# Serve the web app (preprod by default; frontend/.env.example lists the settings).
+# Serve the web app on Preprod (frontend/.env.example lists the settings).
 frontend:
     @just -f frontend/Justfile dev
-
-# Serve the web app against the running Yaci devnet, with its test accounts as wallets.
-frontend-devnet:
-    @just -f frontend/Justfile dev-devnet
 
 # --- Off-chain wallet (GameChanger, secondary) ---
 # Not part of the aggregate build/test/clean: the main off-chain is Evolution SDK.
@@ -57,6 +53,8 @@ test-off-chain-wallet:
     @just -f off-chain-wallet/Justfile test
 
 # --- Devnet (Yaci DevKit) ---
+# Throwaway devnet: smoke test, off-chain tests and the off-chain end-to-end
+# suite, then teardown (always, even on failure). Part of `just test`.
 test-integration:
     @echo '{{BOLD + CYAN}}▶ devnet · integration test · Yaci DevKit{{NORMAL}}'
     @just -f devnet/Justfile test

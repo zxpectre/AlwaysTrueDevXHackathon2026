@@ -3,10 +3,10 @@
 // version until the user resets it (the chain rebuilds everything else).
 import { createContext, type Dispatch, type ReactNode, useCallback, useContext, useEffect, useMemo, useReducer, useState } from "react";
 
-import { type AppConfig, defaultConfirmations, storagePrefix } from "../config";
+import { type AppConfig, DEFAULT_CONFIRMATIONS, storagePrefix } from "../config";
 import { fromJson, toJson } from "../domain/storage";
 import { detectLanguage, type Language, type StringKey, translate } from "../i18n/strings";
-import { type Action, type AppState, initialState, isCompatible, reducer } from "./model";
+import { type Action, type AppState, initialState, migrate, reducer } from "./model";
 
 export type Translate = (key: StringKey, vars?: Record<string, string | number>) => string;
 
@@ -25,22 +25,23 @@ const StoreContext = createContext<Store | undefined>(undefined);
 
 const stateKey = (config: AppConfig) => `${storagePrefix(config.network)}state`;
 
-function freshState(config: AppConfig): AppState {
+function freshState(): AppState {
   const prefersLight = typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: light)").matches;
-  return initialState(detectLanguage(typeof navigator === "undefined" ? undefined : navigator.language), defaultConfirmations(config.network), prefersLight ? "light" : "dark");
+  return initialState(detectLanguage(typeof navigator === "undefined" ? undefined : navigator.language), DEFAULT_CONFIRMATIONS, prefersLight ? "light" : "dark");
 }
 
 function loadState(config: AppConfig): { state: AppState; stale: boolean } {
   const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(stateKey(config));
-  if (raw === null) return { state: freshState(config), stale: false };
+  if (raw === null) return { state: freshState(), stale: false };
   // An unreadable or older state is kept on disk (persistence pauses) until the user resets it.
   let stored: unknown;
   try {
     stored = fromJson(raw);
   } catch {
-    return { state: freshState(config), stale: true };
+    return { state: freshState(), stale: true };
   }
-  return isCompatible(stored) ? { state: stored, stale: false } : { state: freshState(config), stale: true };
+  const state = migrate(stored);
+  return state ? { state, stale: false } : { state: freshState(), stale: true };
 }
 
 export function StoreProvider({ config, children }: { config: AppConfig; children: ReactNode }) {
@@ -60,7 +61,7 @@ export function StoreProvider({ config, children }: { config: AppConfig; childre
   const lang = state.prefs.language;
   const t = useCallback<Translate>((key, vars) => translate(lang, key, vars), [lang]);
   const resetState = useCallback(() => {
-    dispatch({ type: "reset", state: freshState(config) });
+    dispatch({ type: "reset", state: freshState() });
     setStale(false);
   }, [config]);
 

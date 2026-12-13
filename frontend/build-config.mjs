@@ -12,7 +12,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const NETWORKS = ["mainnet", "preprod", "preview", "devnet"];
+/** GameChanger Wallet flows are verified on Preprod only. */
+const NETWORKS = ["preprod"];
 /** Keys that only the proxy function may read. */
 export const SERVER_ONLY = ["CARDANO_API_KEY", "CARDANO_UPSTREAM_URL"];
 
@@ -34,19 +35,11 @@ export function readEnv(dir = HERE, processEnv = process.env) {
   return { ...fromFile, ...Object.fromEntries(Object.entries(processEnv).filter(([, v]) => v !== undefined && v !== "")) };
 }
 
-/** Slot timing of the running Yaci devnet (it changes on every restart). */
-async function devnetChain(adminUrl) {
-  const res = await fetch(`${adminUrl.replace(/\/+$/, "")}/local-cluster/api/admin/devnet/genesis/shelley`);
-  if (!res.ok) throw new Error(`Devnet genesis: HTTP ${res.status}. Start the devnet with: just up`);
-  const g = await res.json();
-  return { networkMagic: g.networkMagic, epochLength: g.epochLength, zeroTime: String(new Date(g.systemStart).getTime()), zeroSlot: "0", slotLength: g.slotLength * 1000 };
-}
-
 /**
  * The public configuration for `env`. Throws on an unknown network. The result
  * holds no secret: it is served to every visitor.
  */
-export async function buildConfig(env, { fetchDevnetChain = devnetChain } = {}) {
+export async function buildConfig(env) {
   const network = env.CARDANO_NETWORK || "preprod";
   if (!NETWORKS.includes(network)) throw new Error(`CARDANO_NETWORK must be one of ${NETWORKS.join(", ")}`);
   const config = {
@@ -54,16 +47,14 @@ export async function buildConfig(env, { fetchDevnetChain = devnetChain } = {}) 
     apiUrl: env.CARDANO_API_URL || "/.netlify/functions/chain",
     deploymentUrl: env.GC_DEPLOYMENT_URL || `./deployment.${network}.json`,
     gaToken: env.GA_TOKEN || "",
-    walletUrl: env.GC_WALLET_URL || "https://wallet.gamechanger.finance",
     explorerUrl: env.GC_EXPLORER_URL || "",
   };
-  if (network === "devnet") config.chain = await fetchDevnetChain(env.YACI_ADMIN_URL || "http://localhost:10000");
   return config;
 }
 
 /** The deployment record of `network` published by the off-chain CLI, if any. */
 export function findDeployment(network, root = join(HERE, "..")) {
-  const path = network === "devnet" ? join(root, "off-chain/.data/devnet/deployment.json") : join(root, `off-chain/deployments/${network}.json`);
+  const path = join(root, `off-chain/deployments/${network}.json`);
   return existsSync(path) ? readFileSync(path, "utf8") : undefined;
 }
 

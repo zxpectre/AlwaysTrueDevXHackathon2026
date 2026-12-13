@@ -1,11 +1,8 @@
 // App configuration: runtime values from config.js (written at deploy time by
 // build-config.mjs) plus the product constants every view shares.
 
-/** Networks the app can run on. */
-export type Network = "mainnet" | "preprod" | "preview" | "devnet";
-
-/** Slot timing of a devnet, from its genesis (public networks use Evolution's presets). */
-export type DevnetChain = { networkMagic: number; epochLength: number; zeroTime: string; zeroSlot: string; slotLength: number };
+/** The network the app runs on: GameChanger Wallet flows are verified on Preprod only. */
+export type Network = "preprod";
 
 /** The public runtime configuration (`window.GC_CONFIG`). Serializable; holds no secret. */
 export type AppConfig = {
@@ -16,11 +13,8 @@ export type AppConfig = {
   readonly deploymentUrl: string;
   /** Google Analytics 4 measurement id; empty disables analytics. */
   readonly gaToken: string;
-  /** Base URL of GameChanger Wallet (reserved for its wallet adapter). */
-  readonly walletUrl: string;
   /** Base URL of a block explorer; empty picks the default for the network. */
   readonly explorerUrl: string;
-  readonly chain?: DevnetChain;
 };
 
 declare global {
@@ -29,7 +23,7 @@ declare global {
   }
 }
 
-const NETWORKS: readonly Network[] = ["mainnet", "preprod", "preview", "devnet"];
+const NETWORKS: readonly Network[] = ["preprod"];
 
 /** Defaults when config.js is missing: preprod, no analytics. */
 export const DEFAULT_CONFIG: AppConfig = {
@@ -37,7 +31,6 @@ export const DEFAULT_CONFIG: AppConfig = {
   apiUrl: "/.netlify/functions/chain",
   deploymentUrl: "./deployment.preprod.json",
   gaToken: "",
-  walletUrl: "https://wallet.gamechanger.finance",
   explorerUrl: "",
 };
 
@@ -54,17 +47,10 @@ export async function getConfig(): Promise<AppConfig> {
   return parseConfig(typeof window === "undefined" ? undefined : window.GC_CONFIG);
 }
 
-export const isTestnet = (network: Network): boolean => network !== "mainnet";
+/** Address network id and `netId` of the app's network (Preprod is a testnet). */
+export const networkIdOf = (_network: Network): 0 => 0;
 
-/** 0 for testnets, 1 for mainnet (address network id and `netId`). */
-export const networkIdOf = (network: Network): 0 | 1 => (network === "mainnet" ? 1 : 0);
-
-const EXPLORERS: Record<Network, string> = {
-  mainnet: "https://cardanoscan.io",
-  preprod: "https://preprod.cardanoscan.io",
-  preview: "https://preview.cardanoscan.io",
-  devnet: "http://localhost:5173/yaci-viewer",
-};
+const EXPLORERS: Record<Network, string> = { preprod: "https://preprod.cardanoscan.io" };
 
 /** Transaction page on the explorer. */
 export const explorerTxUrl = (config: AppConfig, txHash: string): string => `${(config.explorerUrl || EXPLORERS[config.network]).replace(/\/+$/, "")}/transaction/${txHash}`;
@@ -105,7 +91,7 @@ export const HISTORY_PAGE = 20;
 /** Confirmations before a payment counts as confirmed (merchant setting bounds). */
 export const CONFIRMATIONS_MIN = 1;
 export const CONFIRMATIONS_MAX = 10;
-export const defaultConfirmations = (network: Network): number => (network === "mainnet" ? 3 : 1);
+export const DEFAULT_CONFIRMATIONS = 1;
 
 /** Passcode protection of the secret when WebAuthn PRF is unavailable. */
 export const PASSCODE_LENGTH = 6;
@@ -114,7 +100,7 @@ export const LOCKOUT_ATTEMPTS = 5;
 export const LOCKOUT_MS = 5 * 60_000;
 
 /** Version of the persisted local state; a different stored version is reset. */
-export const STATE_VERSION = 1;
+export const STATE_VERSION = 2;
 
 /** localStorage / IndexedDB namespace of a network: `gc.<network>.`. */
 export const storagePrefix = (network: Network): string => `gc.${network}.`;

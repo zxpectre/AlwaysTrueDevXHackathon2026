@@ -1,7 +1,6 @@
 import { lovelace, ProtocolError } from "gcql";
 import { describe, expect, it } from "vitest";
 
-import { WalletError } from "../wallet/types";
 import { dueNotices, type WalletScan } from "./monitor";
 import { userError } from "./ops";
 import { priceSplit } from "./terminal";
@@ -38,8 +37,10 @@ describe("owner notices", () => {
 
 describe("error messages", () => {
   it("maps failures to one line for the user", () => {
-    expect(userError(new WalletError("refused", "x"))).toBe("error.walletRefused");
-    expect(userError(new WalletError("wrong-network", "x"))).toBe("connect.wrongNetwork");
+    expect(userError(new Error("The user rejected the request"))).toBe("error.walletRefused");
+    expect(userError(new Error("No more available inputs to cover transaction collateral"))).toBe("error.insufficient");
+    expect(userError(new ProtocolError("R-INP-02", "no balance at this card"))).toBe("error.source");
+    expect(userError(new ProtocolError("R-PAY-02", "the payment exceeds the card balance"))).toBe("error.generic");
     expect(userError(new Error("Insufficient funds for coin selection"))).toBe("error.insufficient");
     expect(userError(new Error("User declined to sign"))).toBe("error.walletRefused");
     expect(userError(new Error("boom"))).toBe("error.generic");

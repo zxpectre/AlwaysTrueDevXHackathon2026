@@ -19,7 +19,7 @@ Card payments should not require surrendering custody, even for refunds. GC Card
 - **For owners.** The web app monitors every payment, alerts, and refunds unrecognized ones; lost-card rescue moves funds into an owner-controlled successor vault.
 - **Non-custodial.** Contracts govern the funds; the operator never holds them.
 
-Stack: Cardano · Plutus V3 (Aiken) · Evolution SDK · React web app with CIP-30 wallets.
+Stack: Cardano · Plutus V3 (Aiken) · Evolution SDK · React web app with GameChanger Wallet.
 
 ### Team
 
@@ -101,6 +101,29 @@ just build-on-chain
 just test-on-chain
 ```
 
+### Execution budgets
+
+Execution units of every case in `on-chain/lib/gcql/tests/budget.ak`, as a share of the per-transaction limits (14 000 000 mem, 10 000 000 000 cpu). Values are ExUnits in millions ("M"); `just -f on-chain/Justfile budget raw` prints them unscaled. Current output of:
+
+```bash
+just -f on-chain/Justfile budget
+```
+
+```text
+case                                           mem    % tx               cpu    % tx  status
+budget_pay                                  1.92 M   13.7%        1,095.82 M   11.0%  pass
+budget_refund_owner                         0.17 M    1.2%          129.89 M    1.3%  pass
+budget_refund_rescue                        0.26 M    1.8%          167.90 M    1.7%  pass
+budget_escrow_refund_owner_late             0.26 M    1.9%          575.90 M    5.8%  pass
+budget_escrow_refund_merchant_late          0.26 M    1.8%          575.01 M    5.8%  pass
+budget_escrow_refund_third                  0.23 M    1.6%          563.62 M    5.6%  pass
+budget_release                              0.35 M    2.5%          708.14 M    7.1%  pass
+budget_release_split                        2.46 M   17.5%        1,341.53 M   13.4%  pass
+typical_pay                                 0.33 M    2.4%          166.79 M    1.7%  pass
+typical_refund_owner                        0.17 M    1.2%           84.50 M    0.8%  pass
+typical_release                             0.35 M    2.5%          175.24 M    1.8%  pass
+```
+
 ## Off-chain: Evolution SDK
 
 The `off-chain/` directory contains the TypeScript integration library (browser and Node.js), the dev CLI and the demo scenarios. See [`off-chain/README.md`](off-chain/README.md).
@@ -124,20 +147,19 @@ just -f off-chain-wallet/Justfile help
  -->
 ## Web app: GC Card
 
-`frontend/` is the GC Card web app (Vite + React + TypeScript), built on the off-chain library. Owners create a card wallet, write cards (NFC or QR), fund the active card and refund payments they do not recognize; merchants type a price, read a card and collect after the refund window. Browser wallets connect through CIP-30.
+`frontend/` is the GC Card web app (Vite + React + TypeScript), built on the off-chain library. Owners create a card wallet, write cards (NFC or QR), fund the active card and refund payments they do not recognize; merchants type a price, read a card and collect after the refund window. Transactions run through GameChanger Wallet as GCScript intents (Preprod).
 
 ```bash
 cp frontend/.env.example frontend/.env   # set CARDANO_UPSTREAM_URL and CARDANO_API_KEY (or DEMETER_API_KEY in the root .env)
 just frontend                            # http://localhost:5173/app/ on preprod
-just frontend-devnet                     # against the running Yaci devnet (just up; just deploy)
 just test-frontend
 ```
 
-The provider key stays on the server: the browser reads the chain through `netlify/functions/chain.mjs`, a read-only GET proxy (allow-listed paths, CORS for the site's origin, per-IP rate limit). Transactions are built and evaluated in the browser and submitted by the user's wallet. `netlify.toml` deploys the site and the proxy; `.github/workflows/pages.yml` publishes the static site to GitHub Pages.
+The provider key stays on the server: the browser reads the chain through `netlify/functions/chain.mjs`, a read-only GET proxy (allow-listed paths, CORS for the site's origin, per-IP rate limit). The app plans each transaction in the browser; GameChanger Wallet builds, evaluates, signs and submits it after the user approves. `netlify.toml` deploys the site and the proxy; `.github/workflows/pages.yml` publishes the static site to GitHub Pages.
 
 ## Devnet: Yaci DevKit
 
-The `devnet/` directory runs a local throwaway chain via Yaci DevKit. `just test-integration` spins it up, runs an integration smoke test, and tears it down; `just -f devnet/Justfile dev` starts a persistent devnet that off-chain components connect to automatically (via `.env`).
+The `devnet/` directory runs a local throwaway chain via Yaci DevKit. `just test-integration` (part of `just test`) spins it up, runs an integration smoke test, the off-chain tests and the off-chain end-to-end suite against it, and tears it down; `just -f devnet/Justfile dev` starts a persistent devnet that off-chain components connect to automatically (via `.env`).
 
 ```bash
 just test-integration

@@ -194,3 +194,14 @@ for component in off-chain protocol; do
       just -f "../$component/Justfile" test
   fi
 done
+
+# Then the end-to-end suites of the components that have one (real
+# transactions), on this same devnet. GCQL_E2E_NETWORK pins the devnet so a
+# public network chosen in ../.env cannot take over.
+for component in off-chain protocol; do
+  if [ -f "../$component/Justfile" ] && just -f "../$component/Justfile" --summary | tr ' ' '\n' | grep -qx test-e2e; then
+    echo "Running $component end-to-end tests against the devnet ..."
+    INDEXER_URL="$API_URL" YACI_ADMIN_URL="http://localhost:10000" GCQL_E2E_NETWORK=devnet \
+      just -f "../$component/Justfile" test-e2e
+  fi
+done

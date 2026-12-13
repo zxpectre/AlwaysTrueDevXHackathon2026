@@ -8,7 +8,7 @@ import { useStore } from "../state/store";
 import { Icon } from "../ui/Icon";
 import { CardsScreen as CardsScreenRoot } from "../views/Cards";
 import { ChargeScreen } from "../views/Charge";
-import { ConnectSheet } from "../views/Connect";
+import { ConnectSheet, HandedOver, LaunchSheet } from "../views/Connect";
 import { HistorySheet } from "../views/History";
 import { Onboarding } from "../views/Onboarding";
 import { SettingsSheet } from "../views/Settings";
@@ -21,7 +21,7 @@ const tabFromUrl = (): Tab => (new URLSearchParams(location.search).get("mode") 
 
 export function App() {
   const { t, state, dispatch, config, staleState, resetState } = useStore();
-  const { net, toast, opened } = useSession();
+  const { net, toast, opened, handedOver } = useSession();
   const [tab, setTab] = useState<Tab>(tabFromUrl);
   const [sheet, setSheet] = useState<SheetState>();
 
@@ -85,7 +85,9 @@ export function App() {
           </p>
         ) : null}
 
-        {!state.prefs.onboarded ? (
+        {handedOver ? (
+          <HandedOver />
+        ) : !state.prefs.onboarded ? (
           <Onboarding />
         ) : tab === "cards" ? (
           <CardsScreenRoot onWallets={() => setSheet({ kind: state.wallets.length === 0 ? "new" : "wallets" })} onHistory={() => setSheet({ kind: "history" })} onUnlock={(wallet) => setSheet({ kind: "unlock", wallet })} />
@@ -122,6 +124,7 @@ export function App() {
       {sheet?.kind === "history" ? <HistorySheet onClose={close} /> : null}
       {sheet?.kind === "connect" ? <ConnectSheet roles={sheet.roles} onClose={close} /> : null}
       {sheet?.kind === "unlock" ? <Unlock wallet={sheet.wallet} onClose={close} /> : null}
+      <LaunchSheet />
 
       {toast ? (
         <div className="toast" role="status" aria-live="polite">

@@ -31,10 +31,10 @@ jobs:
       - name: Build the web app
         working-directory: frontend
         env:
-          CARDANO_NETWORK: ${{ vars.CARDANO_NETWORK || 'preprod' }}
+          CARDANO_NETWORK: preprod
           CARDANO_API_URL: ${{ vars.CARDANO_API_URL }}
           GA_TOKEN: ${{ vars.GA_TOKEN }}
-        run: npm ci && npm run build
+        run: corepack enable && pnpm install --frozen-lockfile && pnpm run build
       - uses: actions/upload-pages-artifact@v3
         with:
           path: frontend/dist

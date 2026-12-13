@@ -2,7 +2,7 @@
 # (netlify/functions/chain.mjs). Set CARDANO_NETWORK, CARDANO_UPSTREAM_URL,
 # CARDANO_API_KEY and (optionally) GA_TOKEN in the site's environment.
 [build]
-  command = "cd off-chain && npm ci && npm run build && cd ../frontend && npm ci && npm run build"
+  command = "cd off-chain && npm ci && npm run build && cd ../frontend && corepack enable && pnpm install --frozen-lockfile && pnpm run build"
   publish = "frontend/dist"
   functions = "netlify/functions"
 

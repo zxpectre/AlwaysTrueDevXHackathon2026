@@ -26,8 +26,7 @@ const StoreContext = createContext<Store | undefined>(undefined);
 const stateKey = (config: AppConfig) => `${storagePrefix(config.network)}state`;
 
 function freshState(): AppState {
-  const prefersLight = typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: light)").matches;
-  return initialState(detectLanguage(typeof navigator === "undefined" ? undefined : navigator.language), DEFAULT_CONFIRMATIONS, prefersLight ? "light" : "dark");
+  return initialState(detectLanguage(typeof navigator === "undefined" ? undefined : navigator.language), DEFAULT_CONFIRMATIONS, "dark");
 }
 
 function loadState(config: AppConfig): { state: AppState; stale: boolean } {

@@ -101,6 +101,29 @@ just build-on-chain
 just test-on-chain
 ```
 
+### Execution budgets
+
+Execution units of every case in `on-chain/lib/gcql/tests/budget.ak`, as a share of the per-transaction limits (14 000 000 mem, 10 000 000 000 cpu). Values are ExUnits in millions ("M"); `just -f on-chain/Justfile budget raw` prints them unscaled. Current output of:
+
+```bash
+just -f on-chain/Justfile budget
+```
+
+```text
+case                                           mem    % tx               cpu    % tx  status
+budget_pay                                  1.92 M   13.7%        1,095.82 M   11.0%  pass
+budget_refund_owner                         0.17 M    1.2%          129.89 M    1.3%  pass
+budget_refund_rescue                        0.26 M    1.8%          167.90 M    1.7%  pass
+budget_escrow_refund_owner_late             0.26 M    1.9%          575.90 M    5.8%  pass
+budget_escrow_refund_merchant_late          0.26 M    1.8%          575.01 M    5.8%  pass
+budget_escrow_refund_third                  0.23 M    1.6%          563.62 M    5.6%  pass
+budget_release                              0.35 M    2.5%          708.14 M    7.1%  pass
+budget_release_split                        2.46 M   17.5%        1,341.53 M   13.4%  pass
+typical_pay                                 0.33 M    2.4%          166.79 M    1.7%  pass
+typical_refund_owner                        0.17 M    1.2%           84.50 M    0.8%  pass
+typical_release                             0.35 M    2.5%          175.24 M    1.8%  pass
+```
+
 ## Off-chain: Evolution SDK
 
 The `off-chain/` directory contains the TypeScript integration library (browser and Node.js), the dev CLI and the demo scenarios. See [`off-chain/README.md`](off-chain/README.md).

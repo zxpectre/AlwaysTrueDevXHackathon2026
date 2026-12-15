@@ -1,18 +1,35 @@
-// Settings: language, theme, cards per wallet, wallets used for funding and
-// payouts, service fee mode, confirmations, alerts, recovery words, log export.
-import { useState } from "react";
+// Settings, only what changes how the app behaves: language and theme; how
+// cards are carried and written; GameChanger Wallet; privacy (auto-lock,
+// hidden balances, alerts); the merchant's service fee; recovery words and
+// the activity log.
+import { type ReactNode, useState } from "react";
 
-import { CARDS_MAX, CARDS_MIN, CONFIRMATIONS_MAX, CONFIRMATIONS_MIN, PASSCODE_LENGTH } from "../config";
-import { shortAddress } from "../domain/money";
+import { PASSCODE_LENGTH } from "../config";
 import { wordsOf } from "../domain/secret";
 import { toJson } from "../domain/storage";
+import { defaultLaunchMode } from "../gc/transport";
 import { LANGUAGE_NAMES, LANGUAGES } from "../i18n/strings";
-import { type Role, useSession } from "../state/session";
+import { hasNfc } from "../services/nfc";
+import { mediumOf } from "../state/model";
+import { useSession } from "../state/session";
 import { useStore } from "../state/store";
 import { Segmented, Sheet, Switch } from "../ui/widgets";
+import { ExternalWallet } from "./Connect";
 
-export function SettingsSheet({ onClose, onConnect }: { onClose: () => void; onConnect: (roles: Role[]) => void }) {
+const AUTO_LOCK = [5, 15, 60, 0] as const;
+
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="settings-group" aria-label={title}>
+      <h3>{title}</h3>
+      <div>{children}</div>
+    </section>
+  );
+}
+
+export function SettingsSheet({ onClose }: { onClose: () => void }) {
   const { t, state, dispatch, config } = useStore();
+  const { lockAll } = useSession();
   const prefs = state.prefs;
   const set = (p: Partial<typeof prefs>) => dispatch({ type: "prefs", prefs: p });
   const [words, setWords] = useState<string[]>();
@@ -28,71 +45,98 @@ export function SettingsSheet({ onClose, onConnect }: { onClose: () => void; onC
 
   return (
     <Sheet title={t("settings.title")} onClose={onClose}>
-      <div className="stack">
-        <label className="setting-row">
-          <span>{t("settings.language")}</span>
-          <select className="field" style={{ maxWidth: 160 }} value={prefs.language} onChange={(e) => set({ language: e.target.value as typeof prefs.language })}>
-            {LANGUAGES.map((l) => (
-              <option key={l} value={l}>
-                {LANGUAGE_NAMES[l]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <div className="setting-row">
-          <span>{t("settings.theme")}</span>
-          <Segmented label={t("settings.theme")} value={prefs.theme} onChange={(theme) => set({ theme })} options={[{ value: "dark", label: t("settings.theme.dark") }, { value: "light", label: t("settings.theme.light") }]} />
-        </div>
-        <label className="setting-row">
-          <span>{t("settings.cardsPerWallet")}</span>
-          <input className="field" style={{ maxWidth: 100 }} type="number" min={CARDS_MIN} max={CARDS_MAX} value={prefs.cardsPerWallet} onChange={(e) => set({ cardsPerWallet: Math.min(CARDS_MAX, Math.max(CARDS_MIN, Number(e.target.value) || CARDS_MIN)) })} />
-        </label>
-        {(["funding", "payout"] as const).map((role) => (
-          <div key={role} className="setting-row">
-            <span>
-              {t(role === "funding" ? "settings.funding" : "settings.payout")}
-              <p className="muted mono">{state[role] ? shortAddress(state[role]!.address) : "—"}</p>
-            </span>
-            <button type="button" className="text-button" onClick={() => onConnect([role])}>
-              {t("settings.changeWallet")}
-            </button>
+      <div className="settings">
+        <Group title={t("settings.group.app")}>
+          <label className="setting-row">
+            <span>{t("settings.language")}</span>
+            <select className="field compact" value={prefs.language} onChange={(e) => set({ language: e.target.value as typeof prefs.language })}>
+              {LANGUAGES.map((l) => (
+                <option key={l} value={l}>
+                  {LANGUAGE_NAMES[l]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="setting-row">
+            <span>{t("settings.theme")}</span>
+            <Segmented label={t("settings.theme")} value={prefs.theme} onChange={(theme) => set({ theme })} options={[{ value: "dark", label: t("settings.theme.dark") }, { value: "light", label: t("settings.theme.light") }]} />
           </div>
-        ))}
-        <div className="setting-row">
-          <span>{t("settings.serviceFee")}</span>
-          <Segmented label={t("settings.serviceFee")} value={prefs.serviceFee} onChange={(serviceFee) => set({ serviceFee })} options={[{ value: "add", label: t("settings.serviceFee.add") }, { value: "deduct", label: t("settings.serviceFee.deduct") }]} />
-        </div>
-        <label className="setting-row">
-          <span>{t("settings.confirmations")}</span>
-          <input className="field" style={{ maxWidth: 100 }} type="number" min={CONFIRMATIONS_MIN} max={CONFIRMATIONS_MAX} value={prefs.confirmations} onChange={(e) => set({ confirmations: Math.min(CONFIRMATIONS_MAX, Math.max(CONFIRMATIONS_MIN, Number(e.target.value) || CONFIRMATIONS_MIN)) })} />
-        </label>
-        <div className="setting-row">
-          <span>{t("settings.notifications")}</span>
-          <Switch
-            label={t("settings.notifications")}
-            checked={prefs.notifications}
-            onChange={async (on) => {
-              if (on && typeof Notification !== "undefined" && Notification.permission !== "granted") await Notification.requestPermission();
-              set({ notifications: on && (typeof Notification === "undefined" || Notification.permission === "granted") });
-            }}
-          />
-        </div>
-        <div className="setting-row">
-          <span>{t("settings.erase")}</span>
-          <Switch label={t("settings.erase")} checked={prefs.showErase} onChange={(showErase) => set({ showErase })} />
-        </div>
-        <ShowWords onWords={setWords} />
-        {words ? (
-          <ol className="words-grid" aria-label={t("settings.showWords")}>
-            {words.map((w, i) => (
-              <li key={i}>{w}</li>
-            ))}
-          </ol>
-        ) : null}
-        <button type="button" className="secondary-button" onClick={exportLog}>
-          {t("settings.exportLog")}
-        </button>
-        <p className="muted mono">{config.network}</p>
+          <div className="setting-row">
+            <span>{t("settings.sounds")}</span>
+            <Switch label={t("settings.sounds")} checked={prefs.sounds} onChange={(sounds) => set({ sounds })} />
+          </div>
+        </Group>
+
+        <Group title={t("settings.group.cards")}>
+          {hasNfc() ? (
+            <div className="setting-row">
+              <span>{t("settings.medium")}</span>
+              <Segmented label={t("settings.medium")} value={mediumOf(prefs)} onChange={(medium) => set({ medium })} options={[{ value: "nfc", label: "NFC" }, { value: "qr", label: "QR" }]} />
+            </div>
+          ) : null}
+          <div className="setting-row">
+            <span>
+              {t("settings.bulk")}
+              <p className="muted">{t("settings.bulkHint")}</p>
+            </span>
+            <Switch label={t("settings.bulk")} checked={prefs.bulk} onChange={(bulk) => set({ bulk })} />
+          </div>
+        </Group>
+
+        <Group title="GameChanger Wallet">
+          <div className="setting-row">
+            <span>{t("settings.launch")}</span>
+            <Segmented label={t("settings.launch")} value={prefs.launchMode ?? defaultLaunchMode()} onChange={(launchMode) => set({ launchMode })} options={[{ value: "popup", label: t("settings.launch.popup") }, { value: "redirect", label: t("settings.launch.redirect") }]} />
+          </div>
+          <div className="setting-block">
+            <ExternalWallet />
+          </div>
+        </Group>
+
+        <Group title={t("settings.group.privacy")}>
+          <label className="setting-row">
+            <span>{t("settings.autoLock")}</span>
+            <select className="field compact" value={prefs.autoLockMinutes} onChange={(e) => set({ autoLockMinutes: Number(e.target.value) })}>
+              {AUTO_LOCK.map((m) => (
+                <option key={m} value={m}>
+                  {m === 0 ? t("settings.autoLock.tab") : t("settings.autoLock.minutes", { n: m })}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="setting-row">
+            <span>{t("settings.hideBalances")}</span>
+            <Switch label={t("settings.hideBalances")} checked={prefs.hideBalances} onChange={(hideBalances) => set({ hideBalances })} />
+          </div>
+          <div className="setting-row">
+            <span>{t("settings.notifications")}</span>
+            <Switch
+              label={t("settings.notifications")}
+              checked={prefs.notifications}
+              onChange={async (on) => {
+                if (on && typeof Notification !== "undefined" && Notification.permission !== "granted") await Notification.requestPermission();
+                set({ notifications: on && (typeof Notification === "undefined" || Notification.permission === "granted") });
+              }}
+            />
+          </div>
+          <button type="button" className="setting-row setting-action" onClick={() => (lockAll(), onClose())}>
+            {t("settings.lockNow")}
+          </button>
+        </Group>
+
+        <Group title={t("settings.group.backup")}>
+          <ShowWords onWords={setWords} />
+          {words ? (
+            <ol className="words-grid" aria-label={t("settings.showWords")}>
+              {words.map((w, i) => (
+                <li key={i}>{w}</li>
+              ))}
+            </ol>
+          ) : null}
+          <button type="button" className="setting-row setting-action" onClick={exportLog}>
+            {t("settings.exportLog")}
+          </button>
+        </Group>
       </div>
     </Sheet>
   );
@@ -122,13 +166,13 @@ function ShowWords({ onWords }: { onWords: (w: string[]) => void }) {
     else setAsking(true);
   };
   return asking ? (
-    <label className="stack">
+    <label className="setting-block stack">
       <span className="field-label">{t("lock.passcode")}</span>
       <input className="field" type="password" inputMode="numeric" maxLength={PASSCODE_LENGTH} value={code} onChange={(e) => (setCode(e.target.value), e.target.value.length === PASSCODE_LENGTH && void reveal(e.target.value))} />
       {error ? <span className="field-error">{t("lock.mismatch")}</span> : null}
     </label>
   ) : (
-    <button type="button" className="secondary-button" onClick={() => void start()}>
+    <button type="button" className="setting-row setting-action" onClick={() => void start()}>
       {t("settings.showWords")}
     </button>
   );

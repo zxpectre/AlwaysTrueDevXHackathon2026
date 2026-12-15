@@ -16,7 +16,14 @@ describe.runIf(schemaFile)("intents against the wallet's GCScript schema", () =>
 
   for (const [name, make] of Object.entries(USER_INTENTS)) {
     it(`${name} is a valid GCScript`, async () => {
-      const script = (make as (a: object) => object)({ preparedBy: PREPARED_BY, runId: "r", wallet: "addr_test1", deployment });
+      // Spends are validated with several protocol inputs, each with its own redeemer entry.
+      const sources = [
+        { txHash: "01".repeat(32), index: 0 },
+        { txHash: "02".repeat(32), index: 3 },
+      ];
+      const common = { preparedBy: PREPARED_BY, runId: "r", wallet: "addr_test1", deployment, sources };
+      // A batch composes one child script per transaction: validate it with two.
+      const script = (make as (a: object) => object)(["releaseAll", "payAll", "refundOwnerAll"].includes(name) ? { ...common, items: { p0: common, p1: common } } : common);
       const report = JSON.parse(gc.utils.dataURIToBuffer(await gc.validate.file({ input: JSON.stringify(script), useSchema })).toString()) as { isValid: boolean; errors: unknown[] };
       expect(report.errors, JSON.stringify(report.errors).slice(0, 2000)).toEqual([]);
       expect(report.isValid).toBe(true);

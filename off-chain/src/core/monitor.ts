@@ -1,4 +1,4 @@
-// Owner-side monitoring (R-OFF-01, R-OFF-09, R-OFF-16) as pure decisions.
+// Owner-side monitoring (R-OFF-01, R-OFF-09, R-OFF-16, R-OFF-18) as pure decisions.
 //
 // The contract layer observes the chain and feeds these functions plain data;
 // they decide which escrows are genuine, which the owner must refund, which
@@ -10,7 +10,7 @@ import { marker, outRefKey } from "./inputs.js";
 import { escrowPhase, type EscrowPhase } from "./time.js";
 import { NEAR_MAX_VALUE_SIZE } from "./protocol.js";
 import type { Action, AssetList, EscrowParams, Hex, InstrumentParams, OutRef, PlutusAddress } from "./types.js";
-import { ADA, isWithin, lovelaceOf } from "./value.js";
+import { isWithin, lovelaceOf } from "./value.js";
 
 /** A transaction as the owner reads it back from the chain. */
 export type ObservedTx = {
@@ -101,6 +101,12 @@ export type TrackedPay = ObservedPay & {
   /** The Pay matches one of the owner's approvals (`recognizedPays`). */
   readonly recognized: boolean;
   readonly outcome: EscrowOutcome;
+  /**
+   * R-OFF-18: `E.merchantAddr` is a protocol address that is burned
+   * (DEF-BURNED). The caller observes it; absent means not burned or not a
+   * protocol address.
+   */
+  readonly destinationBurned?: boolean;
 };
 
 export type InstrumentView = {
@@ -112,8 +118,11 @@ export type InstrumentView = {
 };
 
 export type OwnerAction =
-  /** R-OFF-16: refund an escrow created by a Pay the owner does not recognize. */
-  | { readonly kind: "refund-escrow"; readonly pay: TrackedPay; readonly phase: EscrowPhase }
+  /**
+   * R-OFF-16: refund an escrow created by a Pay the owner does not recognize;
+   * R-OFF-18: or one whose destination is burned (`reason`).
+   */
+  | { readonly kind: "refund-escrow"; readonly pay: TrackedPay; readonly phase: EscrowPhase; readonly reason: "unrecognized" | "destination-burned" }
   /** R-OFF-16: recover with depth 2 the UTxOs a Pay left out, once its escrow ended. */
   | { readonly kind: "recover-left-out"; readonly instrument: InstrumentView };
 
@@ -131,16 +140,14 @@ export type ReviewInput = {
 const holdsKnownValue = (value: AssetList, known: ReadonlySet<Hex>) =>
   lovelaceOf(value) > 0n || value.some(([policy]) => policy !== "" && known.has(policy));
 
-/** R-OFF-16: what makes an instrument's UTxOs worth the owner's attention. */
-export function instrumentWarnings(utxos: InstrumentView["utxos"], knownPolicies: ReadonlySet<Hex> = new Set()): Violation[] {
+/** R-OFF-16: what makes an instrument's UTxOs worth the owner's attention (tokens alone are not). */
+export function instrumentWarnings(utxos: InstrumentView["utxos"]): Violation[] {
   const out: Violation[] = [];
-  if (utxos.length > 1) out.push({ anchor: "R-OFF-16", message: `the instrument holds ${utxos.length} UTxOs` });
   if (utxos.some((u) => u.valueSize >= NEAR_MAX_VALUE_SIZE)) out.push({ anchor: "R-OFF-16", message: "a UTxO holds a value near maxValueSize" });
-  if (utxos.some((u) => u.value.some(([policy]) => policy !== ADA && !knownPolicies.has(policy)))) out.push({ anchor: "R-OFF-16", message: "the instrument holds tokens without a price" });
   return out;
 }
 
-/** R-OFF-09 and R-OFF-16 for every instrument and Pay the owner follows. */
+/** R-OFF-09, R-OFF-16 and R-OFF-18 for every instrument and Pay the owner follows. */
 export function reviewOwner(input: ReviewInput): OwnerReview {
   const actions: OwnerAction[] = [];
   const warnings: Violation[] = [];
@@ -148,10 +155,18 @@ export function reviewOwner(input: ReviewInput): OwnerReview {
 
   for (const pay of input.pays) {
     if (pay.outcome === "unknown") w("R-OFF-16", `the outcome of Pay ${pay.txHash.slice(0, 8)} is not visible yet`);
-    if (pay.outcome !== "open" || pay.recognized) continue;
+    if (pay.outcome !== "open") continue;
     const phase = escrowPhase(pay.escrow, input.now);
+    if (pay.destinationBurned) {
+      // R-OFF-18: whatever the owner approved, a burned destination is
+      // unprotected; refund while a refund is possible, otherwise only warn.
+      w("R-OFF-18", `the destination of Pay ${pay.txHash.slice(0, 8)} is burned`);
+      if (phase !== "payable") actions.push({ kind: "refund-escrow", pay, phase, reason: "destination-burned" });
+      continue;
+    }
+    if (pay.recognized) continue;
     // Dust of unknown tokens is ignored; a payable escrow can no longer be refunded.
-    if (phase !== "payable" && holdsKnownValue(pay.escrowValue, input.knownPolicies)) actions.push({ kind: "refund-escrow", pay, phase });
+    if (phase !== "payable" && holdsKnownValue(pay.escrowValue, input.knownPolicies)) actions.push({ kind: "refund-escrow", pay, phase, reason: "unrecognized" });
   }
 
   for (const instrument of input.instruments) {
@@ -164,7 +179,7 @@ export function reviewOwner(input: ReviewInput): OwnerReview {
       else w("R-OFF-16", "UTxOs left out by a Pay wait until its escrow is refunded or released");
       w("R-OFF-09", "value arrived at a burned address");
     }
-    warnings.push(...instrumentWarnings(utxos, input.knownPolicies));
+    warnings.push(...instrumentWarnings(utxos));
   }
   return { actions, warnings };
 }

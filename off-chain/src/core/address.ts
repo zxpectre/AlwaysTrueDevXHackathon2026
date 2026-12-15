@@ -49,6 +49,13 @@ export const isWellFormed = (a: PlutusAddress): boolean => isHash28(a.payment) &
 /** DEF-PROTOCOL-ADDRESS: payment credential is the validator's script hash. */
 export const isProtocolAddress = (a: PlutusAddress, scriptHash: Hex): boolean => a.payment.type === "script" && a.payment.hash === scriptHash;
 
+/**
+ * R-PAY-05 for the merchant: a merchant at a protocol address (a card) has a
+ * script stake credential; without one, nothing paid there could ever be
+ * spent (R-GEN-03). Any other address passes.
+ */
+export const isSpendableMerchant = (a: PlutusAddress, scriptHash: Hex): boolean => !isProtocolAddress(a, scriptHash) || a.stake?.type === "script";
+
 export const sameCredential = (a: Credential, b: Credential): boolean => a.type === b.type && a.hash === b.hash;
 
 export const sameAddress = (a: PlutusAddress, b: PlutusAddress): boolean =>

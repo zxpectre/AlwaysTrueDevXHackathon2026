@@ -6,7 +6,7 @@ import { escrowAddress, instrumentAddress, withLock } from "./address.js";
 import { assertNone, ProtocolError, type Violation } from "./errors.js";
 import { balance20, escrow, fallback, fill, instrument, merchant, PAY_UPPER, SCRIPT, scriptMerchant, TOKEN_POLICY, treasury, x0, x1, x2 } from "./fixtures.test-kit.js";
 import { isOwnersEscrow, matchesApproval, readPay, recognizedPays, reviewOwner, type InstrumentView, type ObservedTx, type TrackedPay } from "./monitor.js";
-import { DEV_WINDOWS, FALLBACK_RELEASE_FEE, MIN_RELEASE_FEE } from "./protocol.js";
+import { DEV_WINDOWS, FALLBACK_RELEASE_FEE, MAX_UTXOS_PER_TX, MIN_RELEASE_FEE } from "./protocol.js";
 import {
   checkFallback,
   checkFeeSource,
@@ -89,7 +89,13 @@ describe("OP-PAY preconditions (R-PAY-01 … R-PAY-08)", () => {
     expect(pay({ treasuryAddr: { payment: { type: "key", hash: fill("e6") } } })).toContain("R-PAY-03");
   });
   it("R-PAY-05 and R-PAY-06", () => {
-    expect(pay({ merchantAddr: instrumentAddress(SCRIPT, instrument) })).toContain("R-PAY-05");
+    // A card (a protocol address with a script stake credential) is a valid merchant.
+    expect(pay({ merchantAddr: instrumentAddress(SCRIPT, withLock(instrument, x2)) })).toEqual([]);
+    // A protocol address that could never be spent is not.
+    expect(pay({ merchantAddr: { payment: { type: "script", hash: SCRIPT } } })).toContain("R-PAY-05");
+    expect(pay({ merchantAddr: { payment: { type: "script", hash: SCRIPT }, stake: { type: "key", hash: fill("f7") } } })).toContain("R-PAY-05");
+    // The treasury still cannot be a protocol address (it would also share the merchant's credential here).
+    expect(checkFeeSource({ ...fallback, treasury: instrumentAddress(SCRIPT, instrument) }, SCRIPT).map((x) => x.anchor)).toEqual(["R-PAY-05"]);
     expect(pay({ merchantAddr: { payment: treasury.payment, stake: { type: "key", hash: fill("f7") } } })).toContain("R-PAY-06");
   });
   it("R-PAY-07: ADA covers releaseFee and the merchant gets something", () => {
@@ -119,12 +125,18 @@ describe("R-OFF-05 and R-OFF-12", () => {
   });
   it("terminal policy", () => {
     const policy = { maxCreditWindow: 7_200_000n, minLovelace: 5_000_000n };
-    const one = [{ value: lovelace(10_000_000n), valueSize: 10 }];
-    expect(checkTerminalInstrument(instrument, one, policy)).toEqual([]);
-    expect(anchors(checkTerminalInstrument(instrument, [...one, ...one], policy))).toEqual(["R-OFF-12"]);
-    expect(anchors(checkTerminalInstrument(instrument, [{ value: lovelace(1n), valueSize: 10 }], policy))).toEqual(["R-OFF-12"]);
-    expect(anchors(checkTerminalInstrument(instrument, [{ value: lovelace(10_000_000n), valueSize: 4900 }], policy))).toEqual(["R-OFF-12"]);
-    expect(anchors(checkTerminalInstrument({ ...instrument, creditWindow: 7_200_001n }, one, policy))).toEqual(["R-OFF-12"]);
+    const utxo = { value: lovelace(10_000_000n) };
+    const holding = (n: number, totalValueSize = 10) => ({ utxos: Array.from({ length: n }, () => utxo), totalValueSize });
+    expect(checkTerminalInstrument(instrument, holding(1), policy)).toEqual([]);
+    // Several UTxOs are accepted while they fit in one OP-PAY.
+    expect(checkTerminalInstrument(instrument, holding(2), policy)).toEqual([]);
+    expect(checkTerminalInstrument(instrument, holding(MAX_UTXOS_PER_TX), policy)).toEqual([]);
+    expect(anchors(checkTerminalInstrument(instrument, holding(MAX_UTXOS_PER_TX + 1), policy))).toEqual(["R-OFF-12"]);
+    expect(anchors(checkTerminalInstrument(instrument, holding(0), policy))).toContain("R-OFF-12");
+    expect(anchors(checkTerminalInstrument(instrument, { utxos: [{ value: lovelace(1n) }], totalValueSize: 10 }, policy))).toEqual(["R-OFF-12"]);
+    // The total value, which the escrow output holds, is what must stay below maxValueSize.
+    expect(anchors(checkTerminalInstrument(instrument, holding(2, 4900), policy))).toEqual(["R-OFF-12"]);
+    expect(anchors(checkTerminalInstrument({ ...instrument, creditWindow: 7_200_001n }, holding(1), policy))).toEqual(["R-OFF-12"]);
   });
 });
 
@@ -143,7 +155,7 @@ describe("R-OFF-04: script merchants and treasuries", () => {
   });
 });
 
-describe("owner monitor (R-INP-03, R-OFF-01, R-OFF-09, R-OFF-16)", () => {
+describe("owner monitor (R-INP-03, R-OFF-01, R-OFF-09, R-OFF-16, R-OFF-18)", () => {
   const e = escrow();
   const payTx = (inputs: ObservedTx["scriptInputs"], at = escrowAddress(SCRIPT, e)): ObservedTx => ({
     txHash: "77".repeat(32),
@@ -225,11 +237,24 @@ describe("owner monitor (R-INP-03, R-OFF-01, R-OFF-09, R-OFF-16)", () => {
     const second = review([tracked({ recognized: true, outcome: "released" }), tracked({ txHash: "ee".repeat(32), recognized: true })], [leftOut]);
     expect(second.actions).toEqual([]);
   });
-  it("R-OFF-16 warnings: several UTxOs, near maxValueSize, unpriced tokens", () => {
+  it("R-OFF-18: a burned destination is refunded while possible, whatever the owner approved", () => {
+    const burned = tracked({ recognized: true, destinationBurned: true });
+    const early = review([burned]);
+    expect(early.actions.map((a) => (a.kind === "refund-escrow" ? a.reason : a.kind))).toEqual(["destination-burned"]);
+    expect(anchors(early.warnings)).toEqual(["R-OFF-18"]);
+    // Once payable, no refund is possible: the owner is only warned.
+    const late = review([burned], [], e.creditUntil + 1n);
+    expect(late.actions).toEqual([]);
+    expect(anchors(late.warnings)).toEqual(["R-OFF-18"]);
+    // A finished escrow, or a destination that is not burned, raises nothing.
+    expect(review([tracked({ recognized: true, destinationBurned: true, outcome: "released" })])).toEqual({ actions: [], warnings: [] });
+    expect(review([tracked({ recognized: true, destinationBurned: false })])).toEqual({ actions: [], warnings: [] });
+  });
+  it("R-OFF-16 warnings: near maxValueSize only; several UTxOs and tokens, priced or not, are not a warning", () => {
     const u = (valueSize: number, policy = TOKEN_POLICY) => ({ ref: ref("dd"), value: [[policy, [["00", 1n]]]] as const, valueSize });
     expect(review([], [view({ utxos: [u(10)] })]).warnings).toEqual([]);
-    expect(anchors(review([], [view({ utxos: [u(10), u(10)] })]).warnings)).toEqual(["R-OFF-16"]);
+    expect(review([], [view({ utxos: [u(10), u(10)] })]).warnings).toEqual([]);
     expect(anchors(review([], [view({ utxos: [u(4500)] })]).warnings)).toEqual(["R-OFF-16"]);
-    expect(anchors(review([], [view({ utxos: [u(10, fill("99"))] })]).warnings)).toEqual(["R-OFF-16"]);
+    expect(review([], [view({ utxos: [u(10, fill("99"))] })]).warnings).toEqual([]);
   });
 });

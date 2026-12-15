@@ -67,9 +67,10 @@ pub fn pay(
     escrow.sweep_fee == fee_source.sweep_fee,
     // R-PAY-04 and R-PAY-05 for the treasury and fees.
     fees.is_valid(fee_source, ctx.own_hash),
-    // R-PAY-02 and R-PAY-05 for the merchant.
+    // R-PAY-02 and R-PAY-05 for the merchant: a merchant at a protocol
+    // address (a card) must be spendable.
     gaddress.is_well_formed(escrow.merchant_addr),
-    !gaddress.is_protocol_address(escrow.merchant_addr, ctx.own_hash),
+    gaddress.is_spendable_merchant(escrow.merchant_addr, ctx.own_hash),
     // R-PAY-06.
     !gaddress.same_payment_credential(
       escrow.merchant_addr,
@@ -199,14 +200,23 @@ pub fn release(ctx: Context, escrow: EscrowParams) -> Bool {
         ),
         // INV-06: the successor is paid only when the remainder is not
         // empty.
+        // R-OUT-01 and R-OUT-02: besides the successor, only outputs that pay
+        // a merchant at a protocol address with the marker.
         if value.is_spent_exactly(amount, ctx.balance) {
-          outputs.no_protocol_output(ctx.outputs, ctx.own_hash)
+          outputs.release_no_protocol_output(
+            ctx.outputs,
+            ctx.own_hash,
+            escrow.merchant_addr,
+            ctx.marker,
+          )
         } else {
-          outputs.single_protocol_output(
+          outputs.release_protocol_output(
             ctx.outputs,
             ctx.own_hash,
             gaddress.instrument_address(ctx.own_hash, escrow.succ_params),
             value.matches_remainder(_, merchant.value, amount, ctx.balance),
+            escrow.merchant_addr,
+            ctx.marker,
           )
         },
       }

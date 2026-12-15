@@ -6,6 +6,15 @@ import { pressKey } from "../domain/money";
 import { useStore } from "../state/store";
 import { Icon, type IconName } from "./Icon";
 
+/** Close a full-screen layer with Escape (a `Sheet` gets it from its dialog). */
+export function useEscape(onClose: () => void): void {
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [onClose]);
+}
+
 /** A bottom sheet (modal dialog) with a sticky head and a visible close button. */
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);

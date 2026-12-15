@@ -31,16 +31,52 @@ export async function decodeResult(raw: string): Promise<unknown> {
   return gc.encodings.msg.decoder(raw);
 }
 
+/** How the wallet opens: a popup window over the app, or this tab (the wallet returns to it). */
+export type LaunchMode = "popup" | "redirect";
+
+/** Phones open the wallet in this tab; a pointer device gets a popup window. */
+export const defaultLaunchMode = (): LaunchMode => (typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches ? "redirect" : "popup");
+
+const POPUP_NAME = "gc-wallet";
+
 /**
- * Open the wallet: a new tab when the browser allows it, otherwise this tab
- * (the pending run is persisted before, so the redirect loses nothing).
+ * Open the popup window now, while the click still counts as a user gesture
+ * (the intent URL is ready only after an await, when browsers would block
+ * it). Undefined when the browser blocked it.
  */
-export function openWallet(url: string): "tab" | "redirect" {
-  const tab = window.open(url, "_blank");
-  if (tab) return "tab";
-  location.assign(url);
-  return "redirect";
+export function reservePopup(message: string): Window | undefined {
+  const width = 440;
+  const height = Math.min(820, screen.availHeight - 40);
+  const left = Math.max(0, Math.round(screenX + (outerWidth - width) / 2));
+  const top = Math.max(0, Math.round(screenY + (outerHeight - height) / 2));
+  const win = window.open("", POPUP_NAME, `popup=yes,width=${width},height=${height},left=${left},top=${top}`);
+  if (!win) return undefined;
+  try {
+    win.document.title = "GameChanger Wallet";
+    win.document.body.style.cssText = "margin:0;min-height:100vh;display:grid;place-items:center;background:#09080d;color:#b4adc4;font:600 15px system-ui,sans-serif";
+    win.document.body.textContent = message;
+  } catch {
+    // A window of another origin with the same name was reused: it is only navigated.
+  }
+  return win;
 }
+
+/** This tab is about to leave for the wallet: its result comes back here and is applied here. */
+const REDIRECT_KEY = "gc.redirect";
+export function redirectTo(url: string): void {
+  sessionStorage.setItem(REDIRECT_KEY, "1");
+  location.assign(url);
+}
+
+/** True once after this tab returned from a redirect it launched. */
+export function returnedFromRedirect(): boolean {
+  const mine = sessionStorage.getItem(REDIRECT_KEY) !== null;
+  sessionStorage.removeItem(REDIRECT_KEY);
+  return mine;
+}
+
+/** The wallet result in this page's URL, without removing it. */
+export const peekResult = (): string | undefined => new URL(location.href).searchParams.get("result") ?? undefined;
 
 /** Take the wallet's `?result=` from this page's URL and remove it from the address bar and history entry. */
 export function takeResult(): string | undefined {

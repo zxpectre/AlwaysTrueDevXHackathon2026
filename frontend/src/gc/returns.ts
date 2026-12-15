@@ -4,27 +4,49 @@
 // exactly one intent, correlate with a launched run of that intent and
 // wallet, and report its transaction. "Submitted" is not "confirmed": the
 // chain monitor confirms (or not) every transaction a result reports.
-import type { EscrowParams, Hex } from "gcql";
+import type { Approval, EscrowParams, Hex } from "gcql";
 
-import { USER_INTENTS, type UserIntent } from "./intents";
+import { batchKey, USER_INTENTS, type UserIntent } from "./intents";
 
-export type Role = "funding" | "payout";
+/** An approval the app records for the owner's own Pay; `id` tells apart the Pays of one send split in several transactions. */
+export type RecordedApproval = Approval & { readonly id?: string };
 
-/** What the app records when a run's transaction is reported. */
+/** What the app records when one transaction of a run is reported. */
+export type ActivityEffect = {
+  readonly kind: "activity";
+  readonly type: "payment" | "charge" | "refund" | "recover" | "fund" | "collect";
+  readonly amount: bigint;
+  readonly walletId?: string;
+  readonly card?: number;
+  /** A Pay: the escrow it creates (its index comes from the wallet's index map); `walletId` for a send from a card. */
+  readonly payment?: { readonly readId: string; readonly escrow: EscrowParams; readonly walletId?: string };
+  /** A send from a card: the owner's own Pay, recognized once the wallet reports it (never flagged as someone else's). */
+  readonly approval?: RecordedApproval;
+  /** Collect or merchant refund: the payment it closes. */
+  readonly closes?: Hex;
+};
+
+/** What the app records when a run's transactions are reported. */
 export type RunEffect =
-  | { readonly kind: "connect"; readonly roles: readonly Role[] }
+  | { readonly kind: "connect" }
   | { readonly kind: "prepare" }
-  | {
-      readonly kind: "activity";
-      readonly type: "payment" | "charge" | "refund" | "recover" | "fund" | "collect";
-      readonly amount: bigint;
-      readonly walletId?: string;
-      readonly card?: number;
-      /** A charge: the escrow the Pay creates (its index comes from the wallet's index map). */
-      readonly payment?: { readonly readId: string; readonly escrow: EscrowParams };
-      /** Collect or merchant refund: the payment it closes. */
-      readonly closes?: Hex;
-    };
+  | ActivityEffect
+  /** Several transactions with one approval (Collect all, a send or a move split by R-OFF-07): one effect per transaction, in the order of the script's items. */
+  | { readonly kind: "batch"; readonly items: readonly ActivityEffect[] };
+
+/** The card wallet a run acts for (a send, a move, a delivery), if any. */
+export const runWallet = (effect: RunEffect): string | undefined => (effect.kind === "activity" ? effect.walletId : effect.kind === "batch" ? effect.items[0]?.walletId : undefined);
+
+/** The intents that run several transactions (`batchKey(i)` items). */
+export const BATCH_INTENTS: readonly UserIntent[] = ["releaseAll", "payAll", "refundOwnerAll"];
+
+/** What a run is to the user: an owner's send is a Pay too, but not a charge. */
+export function runLabel(run: Pick<GcRun, "intent" | "effect">): UserIntent | "send" | "deliver" {
+  const own = run.effect.kind === "activity" && run.effect.walletId !== undefined;
+  if ((run.intent === "pay" || run.intent === "payAll") && own) return "send";
+  if (run.intent === "release" && own) return "deliver";
+  return run.intent;
+}
 
 /** launched → done (the wallet reported its transaction, or linked) | failed | dismissed by the user. */
 export type RunStatus = "launched" | "done" | "failed" | "dismissed";
@@ -49,7 +71,9 @@ export type Verdict =
   | { readonly kind: "ignored"; readonly reason: "malformed" | "unknown-run" | "duplicate" | "no-result" }
   | { readonly kind: "connected"; readonly run: GcRun; readonly address: string; readonly paymentKeyHash: Hex }
   | { readonly kind: "submitted"; readonly run: GcRun; readonly txHash: Hex; readonly indexMap: Readonly<Record<string, number>>; readonly confirmedByWallet: boolean }
-  | { readonly kind: "failed"; readonly run: GcRun; readonly txHash?: Hex; readonly message: string };
+  | { readonly kind: "failed"; readonly run: GcRun; readonly txHash?: Hex; readonly message: string }
+  /** A batch run: each item's transaction, submitted or not (one may fail while the others land). */
+  | { readonly kind: "batch"; readonly run: GcRun; readonly items: readonly ({ readonly ok: true; readonly txHash: Hex; readonly indexMap: Readonly<Record<string, number>> } | { readonly ok: false; readonly txHash?: Hex; readonly message: string })[] };
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isHex = (v: unknown, bytes: number): v is Hex => typeof v === "string" && new RegExp(`^[0-9a-f]{${2 * bytes}}$`).test(v);
@@ -83,14 +107,32 @@ export function checkResult(decoded: unknown, runs: readonly GcRun[]): Verdict {
   if (run.intent !== intent) return { kind: "ignored", reason: "malformed" };
   if (run.status !== "launched") return { kind: "ignored", reason: "duplicate" };
   if (typeof receipt.address !== "string" || !receipt.address.startsWith("addr_test1")) return { kind: "ignored", reason: "malformed" };
-  if (run.wallet !== undefined && receipt.address !== run.wallet) return { kind: "failed", run, message: "the intent ran in another wallet than the one connected for this role" };
+  if (run.wallet !== undefined && receipt.address !== run.wallet) return { kind: "failed", run, message: "the intent ran in another wallet than the one connected to GC Card" };
 
   if (intent === "connect") {
     if (receipt.network !== "preprod" || !isHex(receipt.paymentKeyHash, 28)) return { kind: "ignored", reason: "malformed" };
     return { kind: "connected", run, address: receipt.address, paymentKeyHash: receipt.paymentKeyHash };
   }
 
-  if (!isHex(receipt.txHash, 32)) return { kind: "ignored", reason: "malformed" };
+  if (BATCH_INTENTS.includes(intent)) {
+    if (run.effect.kind !== "batch" || !isRecord(receipt.items) || !isRecord(receipt.transactions)) return { kind: "ignored", reason: "malformed" };
+    const reports = Object.values(receipt.transactions).filter(isRecord);
+    const items = run.effect.items.map((effect, i) => {
+      const entry = (receipt.items as Record<string, unknown>)[batchKey(i)];
+      const txHash = isRecord(entry) ? entry.txHash : undefined;
+      if (!isHex(txHash, 32)) return { ok: false as const, message: "the wallet reported no transaction for this item" };
+      const report = reports.find((t) => t.txHash === txHash);
+      const error = report ? text(report.error) || text(report.errorDetail) : "the wallet reported no submission of this transaction";
+      if (error) return { ok: false as const, txHash, message: error };
+      const indexMap = indexMapOf(isRecord(entry) ? entry.indexMap : undefined);
+      // A Pay must report where its escrow is.
+      if (!indexMap || (effect.payment && indexMap.protocol === undefined)) return { ok: false as const, txHash, message: "the wallet reported no output index for this transaction" };
+      return { ok: true as const, txHash, indexMap };
+    });
+    return { kind: "batch", run, items };
+  }
+
+  if (run.effect.kind === "batch" || !isHex(receipt.txHash, 32)) return { kind: "ignored", reason: "malformed" };
   const indexMap = indexMapOf(receipt.indexMap);
   if (!indexMap || !isRecord(receipt.transactions)) return { kind: "ignored", reason: "malformed" };
   const report = Object.values(receipt.transactions).find((t) => isRecord(t) && t.txHash === receipt.txHash);

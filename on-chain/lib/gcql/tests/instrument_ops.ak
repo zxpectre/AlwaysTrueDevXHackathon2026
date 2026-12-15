@@ -337,12 +337,38 @@ test r_pay_02_accepts_staked_merchant() {
   run(pay(e), pay_tx(e))
 }
 
+/// R-PAY-05: a protocol address without a stake part can never be spent
+/// (R-GEN-03), so it is rejected as merchant.
 test r_pay_05_rejects_merchant_at_protocol_address() {
   let e = EscrowParams {
     ..escrow(ada_amount()),
     merchant_addr: address.from_script(own_hash),
   }
   !run(pay(e), pay_tx(e))
+}
+
+/// R-PAY-05: a protocol address with a key stake part can never be spent
+/// either.
+test r_pay_05_rejects_merchant_at_protocol_address_with_key_stake() {
+  let e = EscrowParams {
+    ..escrow(ada_amount()),
+    merchant_addr: Address {
+      payment_credential: address.Script(own_hash),
+      stake_credential: Some(Inline(VerificationKey(other_key))),
+    },
+  }
+  !run(pay(e), pay_tx(e))
+}
+
+/// R-PAY-05: a card (a protocol address committing to instrument
+/// parameters) is accepted as merchant.
+test r_pay_05_accepts_merchant_at_card() {
+  let card = InstrumentParams { ..instrument(), lock: x0() }
+  let e = EscrowParams {
+    ..escrow(ada_amount()),
+    merchant_addr: gaddress.instrument_address(own_hash, card),
+  }
+  run(pay(e), pay_tx(e))
 }
 
 test r_pay_06_rejects_shared_payment_credential() {

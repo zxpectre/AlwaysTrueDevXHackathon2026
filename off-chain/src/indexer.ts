@@ -93,6 +93,18 @@ export async function confirmationsOf(provider: ProviderConfig, txHash: Hex): Pr
   return tip?.height === undefined ? 0 : confirmationDepth(tip.height, tx?.block_height ?? undefined);
 }
 
+/** The slot of the chain tip (Blockfrost-compatible `/blocks/latest`), or undefined before the first block. */
+export async function tipSlot(provider: ProviderConfig): Promise<number | undefined> {
+  const tip = await getJson<{ slot?: number }>(provider, "/blocks/latest");
+  return typeof tip?.slot === "number" ? tip.slot : undefined;
+}
+
+/** When `txHash` entered the chain (ms since the epoch, from its block time), or undefined while it is not on chain. */
+export async function txTime(provider: ProviderConfig, txHash: Hex): Promise<number | undefined> {
+  const tx = await getJson<{ block_time?: number }>(provider, `/txs/${txHash}`);
+  return typeof tx?.block_time === "number" ? tx.block_time * 1000 : undefined;
+}
+
 // ── Transaction lookups (Blockfrost-compatible API) ──────────────────────────
 
 async function getJson<T>(provider: ProviderConfig, path: string): Promise<T | undefined> {

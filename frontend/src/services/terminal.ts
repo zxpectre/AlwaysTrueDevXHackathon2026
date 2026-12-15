@@ -1,6 +1,7 @@
 // The merchant's terminal: price → escrowed amount, card acceptance (R-OFF-12)
 // and the status of its own payments (R-OFF-01, §8.4).
 import {
+  balance,
   checkTerminalInstrument,
   confirmationsOf,
   escrowOutcome,
@@ -9,7 +10,9 @@ import {
   fromAssets,
   type InstrumentParams,
   lovelaceOf,
+  MAX_UTXOS_PER_TX,
   NEAR_MAX_VALUE_SIZE,
+  toAssets,
   valueSize,
 } from "gcql";
 
@@ -20,8 +23,8 @@ import type { MerchantPayment, PaymentStatus } from "../state/model";
 import type { NetworkSession } from "./network";
 
 /** What the customer pays (`E.amount`) and the merchant receives, for a typed price. */
-export function priceSplit(price: bigint, releaseFee: bigint, mode: "add" | "deduct"): { total: bigint; receive: bigint; fee: bigint } {
-  return mode === "add" ? { total: price + releaseFee, receive: price, fee: releaseFee } : { total: price, receive: price - releaseFee, fee: releaseFee };
+export function priceSplit(price: bigint, releaseFee: bigint): { total: bigint; receive: bigint; fee: bigint } {
+  return { total: price, receive: price - releaseFee, fee: releaseFee };
 }
 
 /** Why a card is refused, in the user's terms. */
@@ -36,8 +39,9 @@ export type CardCheck = { ok: true; params: InstrumentParams } | { ok: false; re
 export const currentFees = (s: NetworkSession): FeeSettings => s.deployment.gcql.config.fallback;
 
 /**
- * R-OFF-12: accept the card only with one UTxO holding at least `total`
- * ADA, a value far from maxValueSize, and a refund window the terminal
+ * R-OFF-12: accept the card only when its UTxOs fit in one OP-PAY
+ * (`MAX_UTXOS_PER_TX`), hold at least `total` ADA in all, their total value
+ * is far from maxValueSize, and its refund window is one the terminal
  * accepts.
  */
 export async function checkCard(s: NetworkSession, card: CardPayload, total: bigint): Promise<CardCheck> {
@@ -49,11 +53,12 @@ export async function checkCard(s: NetworkSession, card: CardPayload, total: big
   } catch {
     return { ok: false, reason: "unread" };
   }
-  const held = utxos.map((u) => ({ value: fromAssets(u.assets), valueSize: valueSize(u.assets) }));
-  if (checkTerminalInstrument(params, held, { maxCreditWindow: MAX_ACCEPTED_CREDIT_WINDOW, minLovelace: total }).length === 0) return { ok: true, params };
+  const held = utxos.map((u) => ({ value: fromAssets(u.assets) }));
+  const totalValueSize = valueSize(toAssets(balance(held.map((u) => u.value))));
+  if (checkTerminalInstrument(params, { utxos: held, totalValueSize }, { maxCreditWindow: MAX_ACCEPTED_CREDIT_WINDOW, minLovelace: total }).length === 0) return { ok: true, params };
   // The library's verdict is final; the reason shown is read from the same inputs.
-  if (held.length > 1) return { ok: false, reason: "split" };
-  if (held.some((u) => u.valueSize >= NEAR_MAX_VALUE_SIZE)) return { ok: false, reason: "tokens" };
+  if (held.length > MAX_UTXOS_PER_TX) return { ok: false, reason: "split" };
+  if (totalValueSize >= NEAR_MAX_VALUE_SIZE) return { ok: false, reason: "tokens" };
   if (params.creditWindow > MAX_ACCEPTED_CREDIT_WINDOW) return { ok: false, reason: "window" };
   return { ok: false, reason: "balance" };
 }

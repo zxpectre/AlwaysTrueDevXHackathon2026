@@ -495,7 +495,7 @@ export async function watch(s: Session, opts: { act?: boolean; quiet?: boolean }
       [p.outcome, p.outcome === "open" ? "yellow" : "dim"],
     ]);
     if (rows.length === 0) rows.push([["No Pay from this instrument yet", "dim"]]);
-    rows.push(null, ...snap.review.actions.map((a): Row => [["→ ", "yellow"], [a.kind === "refund-escrow" ? `refund Pay ${a.pay.txHash.slice(0, 8)} (${a.phase})` : `recover x${chain.indexOf(a.instrument.params.lock) ?? "?"} (depth 2)`]]));
+    rows.push(null, ...snap.review.actions.map((a): Row => [["→ ", "yellow"], [a.kind === "refund-escrow" ? `refund Pay ${a.pay.txHash.slice(0, 8)} (${a.phase}${a.reason === "destination-burned" ? ", destination burned" : ""})` : `recover x${chain.indexOf(a.instrument.params.lock) ?? "?"} (depth 2)`]]));
     rows.push(...snap.review.warnings.map((w): Row => [[`! ${w.anchor} `, "yellow"], [w.message]]));
     const idle = snap.review.actions.length === 0 && snap.review.warnings.length === 0;
     if (idle) rows.push([["✓ nothing to do", "green"]]);
@@ -509,11 +509,11 @@ export async function watch(s: Session, opts: { act?: boolean; quiet?: boolean }
         const built = await run(
           s,
           "owner",
-          `Refund built for unrecognized Pay ${p.txHash.slice(0, 8)}`,
+          action.reason === "destination-burned" ? `Refund built for Pay ${p.txHash.slice(0, 8)}: its destination is burned` : `Refund built for unrecognized Pay ${p.txHash.slice(0, 8)}`,
           () => owner.escrowRefundOwner({ pay: p, owned, link: escrowRefundLink(chain, p.escrow) }),
-          () => `${roleTag("owner")} refunds an unrecognized Pay (R-OFF-16)`,
+          () => (action.reason === "destination-burned" ? `${roleTag("owner")} refunds a Pay to a burned destination (R-OFF-18)` : `${roleTag("owner")} refunds an unrecognized Pay (R-OFF-16)`),
         );
-        s.store.addPay({ txHash: p.txHash, instrumentId: record.id, escrow: p.escrow, escrowRef: p.escrowRef, by: "unknown", recognized: false, createdAt: new Date().toISOString(), status: "open" });
+        s.store.addPay({ txHash: p.txHash, instrumentId: record.id, escrow: p.escrow, escrowRef: p.escrowRef, by: "unknown", recognized: p.recognized, createdAt: new Date().toISOString(), status: "open" });
         s.store.closePay(p.txHash, "refunded", built.submitted);
         s.store.advance(record, built.successor);
       } else {

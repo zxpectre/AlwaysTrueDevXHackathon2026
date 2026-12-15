@@ -84,10 +84,18 @@ export const MAX_ACCEPTED_CREDIT_WINDOW = 7n * 24n * HOUR;
 export const QR_TIMEOUT_MS = 60_000;
 /** Owner monitoring period while the app is visible. */
 export const MONITOR_INTERVAL_MS = 30_000;
+/** Monitor period while a transaction of this device waits for the network. */
+export const FAST_MONITOR_MS = 10_000;
 /** Second notice when this much free-refund time is left. */
 export const REMINDER_BEFORE_MS = 10n * MINUTE;
 /** History rows per page. */
 export const HISTORY_PAGE = 20;
+/** A submitted transaction the network does not show after this long is reported as not completed. */
+export const ACTIVITY_LOST_MS = 20 * 60_000;
+/** ...and is still checked for this long, in case it lands late. */
+export const ACTIVITY_RECHECK_MS = 6 * 60 * 60_000;
+/** Rows of Activity on the Cards screen. */
+export const ACTIVITY_PREVIEW = 3;
 /** Confirmations before a payment counts as confirmed (merchant setting bounds). */
 export const CONFIRMATIONS_MIN = 1;
 export const CONFIRMATIONS_MAX = 10;
@@ -100,7 +108,7 @@ export const LOCKOUT_ATTEMPTS = 5;
 export const LOCKOUT_MS = 5 * 60_000;
 
 /** Version of the persisted local state; a different stored version is reset. */
-export const STATE_VERSION = 2;
+export const STATE_VERSION = 3;
 
 /** localStorage / IndexedDB namespace of a network: `gc.<network>.`. */
 export const storagePrefix = (network: Network): string => `gc.${network}.`;

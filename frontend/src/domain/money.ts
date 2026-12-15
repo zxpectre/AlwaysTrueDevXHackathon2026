@@ -33,6 +33,9 @@ export function formatAda(lovelace: bigint, locale = "en"): string {
 /** Lovelace with the ADA symbol: "1,234.5 ₳". */
 export const ada = (lovelace: bigint, locale = "en"): string => `${formatAda(lovelace, locale)} ₳`;
 
+/** An amount while balances are hidden. */
+export const HIDDEN_AMOUNT = "•••• ₳";
+
 /**
  * Apply one keypad key to the typed amount text. Digits, ".", and
  * "back"; keeps at most 6 decimals and 12 whole digits, and no leading zeros.

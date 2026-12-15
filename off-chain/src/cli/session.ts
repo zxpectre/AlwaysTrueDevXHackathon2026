@@ -9,6 +9,7 @@ import type { Hex } from "../core/types.js";
 import { checkDeployment, type Deployment } from "../deployment.js";
 import {
   addressTransactions,
+  awaitSlot,
   awaitTx,
   createProviderClient,
   createRoleWallets,
@@ -186,6 +187,8 @@ export class Session {
     const footprint = [`${built.txCbor.length / 2} bytes`, `fee ${this.formatAda(tx.body.fee)}`];
     if (costs.length > 0) footprint.push(`${costs.length} script${costs.length > 1 ? "s" : ""}: mem ${pct(mem, MAX_TX_MEM)} · cpu ${pct(steps, MAX_TX_STEPS)}`);
     note("info", `${what}  ${paint("dim", footprint.join(" · "))}`);
+    const start = tx.body.validityIntervalStart;
+    if (start !== undefined) await spin(`The chain reached the validity start (slot ${start})`, () => awaitSlot(this.env.provider, start));
     const txHash = await spin(`Signed by the ${role} and submitted ${paint("dim", short(built.txHash))}`, () => signAndSubmit(this.wallets[role].client, built.txCbor));
     const k = this.env.confirmations;
     await spin(k > 1 ? `Confirmed under ${k} blocks (§8.4)` : "Confirmed on chain", () => awaitTx(this.read, txHash, 180_000 + k * 60_000, { provider: this.env.provider, k }));

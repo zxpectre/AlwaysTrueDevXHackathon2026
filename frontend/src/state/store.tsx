@@ -1,9 +1,10 @@
 // The app store: the persisted state of the configured network, the language
 // and the theme. Persistence pauses when the stored state is of another
 // version until the user resets it (the chain rebuilds everything else).
-import { createContext, type Dispatch, type ReactNode, useCallback, useContext, useEffect, useMemo, useReducer, useState } from "react";
+import { createContext, type Dispatch, type ReactNode, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from "react";
 
 import { type AppConfig, DEFAULT_CONFIRMATIONS, storagePrefix } from "../config";
+import { ada, HIDDEN_AMOUNT } from "../domain/money";
 import { fromJson, toJson } from "../domain/storage";
 import { detectLanguage, type Language, type StringKey, translate } from "../i18n/strings";
 import { type Action, type AppState, initialState, migrate, reducer } from "./model";
@@ -45,12 +46,20 @@ function loadState(config: AppConfig): { state: AppState; stale: boolean } {
 
 export function StoreProvider({ config, children }: { config: AppConfig; children: ReactNode }) {
   const [boot] = useState(() => loadState(config));
-  const [state, dispatch] = useReducer(reducer, boot.state);
+  const [state, apply] = useReducer(reducer, boot.state);
   const [staleState, setStale] = useState(boot.stale);
-
-  useEffect(() => {
-    if (!staleState) localStorage.setItem(stateKey(config), toJson(state));
-  }, [config, state, staleState]);
+  // Every change is written before `dispatch` returns: a run recorded right
+  // before this tab leaves for the wallet must already be on disk.
+  const latest = useRef({ state: boot.state, stale: boot.stale });
+  latest.current.stale = staleState;
+  const dispatch = useCallback<Dispatch<Action>>(
+    (action) => {
+      latest.current.state = reducer(latest.current.state, action);
+      if (!latest.current.stale) localStorage.setItem(stateKey(config), toJson(latest.current.state));
+      apply(action);
+    },
+    [config],
+  );
 
   useEffect(() => {
     document.documentElement.dataset.bsTheme = state.prefs.theme;
@@ -60,9 +69,10 @@ export function StoreProvider({ config, children }: { config: AppConfig; childre
   const lang = state.prefs.language;
   const t = useCallback<Translate>((key, vars) => translate(lang, key, vars), [lang]);
   const resetState = useCallback(() => {
-    dispatch({ type: "reset", state: freshState() });
+    latest.current.stale = false;
     setStale(false);
-  }, [config]);
+    dispatch({ type: "reset", state: freshState() });
+  }, [dispatch]);
 
   const value = useMemo<Store>(() => ({ config, state, dispatch, t, lang, staleState, resetState }), [config, state, t, lang, staleState, resetState]);
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
@@ -72,4 +82,11 @@ export function useStore(): Store {
   const store = useContext(StoreContext);
   if (!store) throw new Error("useStore outside StoreProvider");
   return store;
+}
+
+/** The owner's amounts as shown: in ADA, or masked while balances are hidden (Settings → Privacy). */
+export function useMoney(): (lovelace: bigint) => string {
+  const { state, lang } = useStore();
+  const hidden = state.prefs.hideBalances;
+  return useCallback((lovelace: bigint) => (hidden ? HIDDEN_AMOUNT : ada(lovelace, lang)), [hidden, lang]);
 }

@@ -5,7 +5,7 @@
 // (wasting collateral and fees) with an error that names the anchor, and they
 // implement the off-chain rules (R-OFF-*) that only parties can apply. Each
 // function returns every violation it finds; `assertNone` throws the first.
-import { isProtocolAddress, isWellFormed, sameAddress, sameCredential, sameInstrument, withLock } from "./address.js";
+import { isProtocolAddress, isSpendableMerchant, isWellFormed, sameAddress, sameCredential, sameInstrument, withLock } from "./address.js";
 import { hasDepth } from "./chain.js";
 import type { Violation } from "./errors.js";
 import {
@@ -16,6 +16,7 @@ import {
   MIN_RELEASE_FEE,
   MIN_SWEEP_FEE,
   MIN_WINDOW_GAP_MS,
+  MAX_UTXOS_PER_TX,
   NEAR_MAX_VALUE_SIZE,
 } from "./protocol.js";
 import type { AssetList, EscrowParams, FeeSettings, Hex, InstrumentParams, PlutusAddress } from "./types.js";
@@ -112,7 +113,7 @@ export function checkPay(c: PayCheck): Violation[] {
     out.push(v("R-PAY-03", "treasuryAddr, releaseFee and sweepFee must equal the fee source"));
   }
   out.push(...checkFeeSource(recorded, c.scriptHash));
-  if (isProtocolAddress(e.merchantAddr, c.scriptHash)) out.push(v("R-PAY-05", "merchantAddr must not be a protocol address"));
+  if (!isSpendableMerchant(e.merchantAddr, c.scriptHash)) out.push(v("R-PAY-05", "a merchantAddr at a protocol address must have a script stake credential"));
   if (sameCredential(e.merchantAddr.payment, e.treasuryAddr.payment)) out.push(v("R-PAY-06", "merchant and treasury must not share a payment credential"));
   const ada = lovelaceOf(e.amount);
   if (ada < e.releaseFee) out.push(v("R-PAY-07", "the ADA in E.amount must cover releaseFee"));
@@ -163,20 +164,24 @@ export type TerminalPolicy = {
 };
 
 /**
- * R-OFF-12: a terminal rejects instruments with insufficient ADA, with more
- * than one UTxO, with a value near `maxValueSize`, or with a `creditWindow`
- * above its policy.
+ * R-OFF-12: a terminal rejects instruments with insufficient ADA, with a
+ * total value near `maxValueSize`, with UTxOs that do not fit in one `OP-PAY`
+ * (`MAX_UTXOS_PER_TX`), or with a `creditWindow` above its policy.
+ * `totalValueSize` is the serialized size of the sum of the UTxOs, which the
+ * escrow output will hold.
  */
 export function checkTerminalInstrument(
   p: InstrumentParams,
-  utxos: readonly { readonly value: AssetList; readonly valueSize: number }[],
+  holding: { readonly utxos: readonly { readonly value: AssetList }[]; readonly totalValueSize: number },
   policy: TerminalPolicy,
 ): Violation[] {
   const out: Violation[] = [];
-  if (utxos.length !== 1) out.push(v("R-OFF-12", `the instrument must hold exactly one UTxO (holds ${utxos.length})`));
+  const { utxos } = holding;
+  if (utxos.length === 0) out.push(v("R-OFF-12", "the instrument holds nothing"));
+  if (utxos.length > MAX_UTXOS_PER_TX) out.push(v("R-OFF-12", `${utxos.length} UTxOs do not fit in one OP-PAY (at most ${MAX_UTXOS_PER_TX})`));
   const ada = utxos.reduce((sum, u) => sum + lovelaceOf(u.value), 0n);
   if (ada < policy.minLovelace) out.push(v("R-OFF-12", "insufficient ADA"));
-  if (utxos.some((u) => u.valueSize >= NEAR_MAX_VALUE_SIZE)) out.push(v("R-OFF-12", "a value is near maxValueSize"));
+  if (holding.totalValueSize >= NEAR_MAX_VALUE_SIZE) out.push(v("R-OFF-12", "the total value is near maxValueSize"));
   if (p.creditWindow > policy.maxCreditWindow) out.push(v("R-OFF-12", "creditWindow is above the terminal's policy"));
   return out;
 }

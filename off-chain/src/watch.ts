@@ -10,7 +10,7 @@
 // owner refund `x_(i+2)`), so the owner scans positions while any of the next
 // three has a history.
 import { type GcqlContract, outRefOf, valueSize } from "./contract.js";
-import { escrowAddress, instrumentAddress, toBech32, withLock } from "./core/address.js";
+import { escrowAddress, instrumentAddress, isProtocolAddress, sameAddress, toBech32, withLock } from "./core/address.js";
 import type { HashChain } from "./core/chain.js";
 import { sameOutRef } from "./core/inputs.js";
 import {
@@ -25,7 +25,7 @@ import {
   reviewOwner,
   type TrackedPay,
 } from "./core/monitor.js";
-import type { EscrowParams, Hex, InstrumentParams, OutRef } from "./core/types.js";
+import type { EscrowParams, Hex, InstrumentParams, OutRef, PlutusAddress } from "./core/types.js";
 import { fromAssets } from "./core/value.js";
 
 /** What the monitor needs from an indexer. */
@@ -108,7 +108,12 @@ export async function scanInstrument(input: {
 
   const recognized = recognizedPays(found, input.approvals);
   const pays: TrackedPay[] = await Promise.all(
-    found.map(async (pay) => ({ ...pay, recognized: recognized.has(pay.txHash), outcome: await escrowOutcome(contract, index, pay.escrow, pay.escrowRef, input.cache) })),
+    found.map(async (pay) => {
+      const outcome = await escrowOutcome(contract, index, pay.escrow, pay.escrowRef, input.cache);
+      // R-OFF-18: only an open send to a card can have a burned destination.
+      const destinationBurned = outcome === "open" && isProtocolAddress(pay.escrow.merchantAddr, scriptHash) && (await isBurned(index, pay.escrow.merchantAddr, scriptHash, net));
+      return { ...pay, recognized: recognized.has(pay.txHash), outcome, destinationBurned };
+    }),
   );
 
   const review = reviewOwner({
@@ -119,6 +124,21 @@ export async function scanInstrument(input: {
     knownPolicies: input.knownPolicies ?? new Set(),
   });
   return { positions, pays, review };
+}
+
+/**
+ * DEF-BURNED for any protocol address: some transaction in its history spent
+ * from it, i.e. one of its script inputs commits to parameters whose address
+ * is `address`.
+ */
+export async function isBurned(index: ChainIndex, address: PlutusAddress, scriptHash: Hex, net: number): Promise<boolean> {
+  const history = await index.addressTxs(toBech32(address, net));
+  for (const hash of history) {
+    const observed = await index.observedTx(hash);
+    const spentHere = observed?.scriptInputs.some((si) => "params" in si.action && sameAddress(instrumentAddress(scriptHash, si.action.params), address));
+    if (spentHere) return true;
+  }
+  return false;
 }
 
 /** Open while the escrow UTxO is unspent; otherwise refunded or released, by the spending action; unknown when no spender is found. */

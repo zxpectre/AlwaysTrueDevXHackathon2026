@@ -39,13 +39,13 @@ import {
 import type { Evaluator } from "@evolution-sdk/evolution/sdk/builders/TransactionBuilder";
 
 import { gcqlScript, scriptAddress, scriptHashOf, settingsScript, type Blueprint } from "./blueprint.js";
-import { escrowAddress, escrowSuccessorParams, fromAddress, instrumentAddress, sameAddress, toAddress, withLock } from "./core/address.js";
+import { escrowAddress, escrowSuccessorParams, fromAddress, instrumentAddress, isProtocolAddress, sameAddress, toAddress, withLock } from "./core/address.js";
 import { depthOf } from "./core/chain.js";
 import { actionToData, markerToData, settingsDatumFromData, settingsDatumToData, settingsMintToData, settingsSpendToData } from "./core/codec.js";
 import { assertNone, ProtocolError } from "./core/errors.js";
 import { isOwnersEscrow, type ObservedPay } from "./core/monitor.js";
 import { balance as balanceOf, marker as markerOf, outRefKey, sameOutRef } from "./core/inputs.js";
-import { DEPTH, FALLBACK_RELEASE_FEE, FALLBACK_SWEEP_FEE } from "./core/protocol.js";
+import { DEPTH, FALLBACK_RELEASE_FEE, FALLBACK_SWEEP_FEE, MAX_UTXOS_PER_TX } from "./core/protocol.js";
 import { checkFallback, checkFeeSource, checkMinimumLoad, checkOperatorFees, checkOwnerWindows, checkPay, checkScriptPayee, checkTerminalInstrument, type ScriptLanguage, type TerminalPolicy } from "./core/rules.js";
 import { floorToSlot, lowerBoundAfter, type SlotTiming, upperBoundBefore } from "./core/time.js";
 import type { Action, AssetList, Credential, EscrowParams, FeeSettings, GcqlConfig, Hex, InstrumentParams, OutRef, PlutusAddress, SettingsConfig, SettingsDatum } from "./core/types.js";
@@ -73,6 +73,17 @@ export const DEFAULT_TTL_MS = 120_000n;
 
 /** Lovelace locked with the settings asset (min-ADA is added when needed). */
 const SETTINGS_UTXO_LOVELACE = 2_000_000n;
+
+/**
+ * Collateral amounts tried in order. The builder takes whole wallet UTxOs
+ * (pure ADA first, largest first) up to the amount and fails when what is
+ * left over is above zero but below the minimum UTxO (about 1 ADA). Trying
+ * one ADA less, then one more, moves the leftover out of that band. Each
+ * amount covers 150 % of the fee of any transaction this protocol builds
+ * (R-OFF-02 keeps them far below the limits).
+ */
+const COLLATERAL_TARGETS = [5_000_000n, 4_000_000n, 6_000_000n] as const;
+const COLLATERAL_DUST = /Collateral return \(\d+ lovelace\) is below minimum UTxO/;
 
 export const outRefOf = (u: UTxO.UTxO): OutRef => ({ txHash: TransactionHash.toHex(u.transactionId), outputIndex: Number(u.index) });
 
@@ -293,8 +304,16 @@ export class GcqlContract {
   // ── Build helpers ──────────────────────────────────────────────────────────
 
   private async finish(builder: ReturnType<ContractClient["newTx"]>): Promise<BuiltTx> {
-    const built = await builder.build({ evaluator: this.evaluator, availableUtxos: await this.spendableWalletUtxos() });
-    return builtOf(await built.toTransaction());
+    const availableUtxos = await this.spendableWalletUtxos();
+    for (const [i, setCollateral] of COLLATERAL_TARGETS.entries()) {
+      try {
+        const built = await builder.build({ evaluator: this.evaluator, availableUtxos, setCollateral });
+        return builtOf(await built.toTransaction());
+      } catch (e) {
+        if (i === COLLATERAL_TARGETS.length - 1 || !COLLATERAL_DUST.test(e instanceof Error ? e.message : String(e))) throw e;
+      }
+    }
+    throw new Error("unreachable");
   }
 
   /** The script inputs of an operation, with the shared static redeemer and the gcql reference script. */
@@ -307,6 +326,11 @@ export class GcqlContract {
 
   private requireUtxos(utxos: readonly UTxO.UTxO[], what: string): void {
     if (utxos.length === 0) throw new Error(`No spendable UTxO at the ${what} address`);
+    // R-OFF-07: more UTxOs than one transaction spends are swept in several
+    // transactions revealing the same link, which this builder does not do.
+    if (utxos.length > MAX_UTXOS_PER_TX) {
+      throw new ProtocolError("R-OFF-07", `the ${what} holds ${utxos.length} UTxOs; one transaction spends at most ${MAX_UTXOS_PER_TX}`);
+    }
   }
 
   /** The one escrow UTxO an escrow operation spends (R-INP-02). */
@@ -356,12 +380,16 @@ export class GcqlContract {
     merchantScriptLanguage?: ScriptLanguage;
   }): Promise<BuiltTx & { escrow: EscrowParams; escrowAddress: PlutusAddress; escrowRef: OutRef; successor: InstrumentParams; feeSource: FeeSourceChoice; upper: bigint }> {
     const { params: p, link } = input;
-    assertNone(checkScriptPayee("merchant", input.merchantAddr, input.merchantScriptLanguage));
+    // A card (a protocol address) is this Plutus V3 validator itself.
+    if (!isProtocolAddress(input.merchantAddr, this.scriptHash)) {
+      assertNone(checkScriptPayee("merchant", input.merchantAddr, input.merchantScriptLanguage));
+    }
     const utxos = await this.instrumentUtxos(p);
     this.requireUtxos(utxos, "instrument");
     if (!input.terminalPolicy && !input.skipTerminalPolicy) throw new ProtocolError("R-OFF-12", "a terminal policy is required (or skipTerminalPolicy for tooling)");
     if (input.terminalPolicy) {
-      assertNone(checkTerminalInstrument(p, utxos.map((u) => ({ value: fromAssets(u.assets), valueSize: valueSize(u.assets) })), input.terminalPolicy));
+      const holding = { utxos: utxos.map((u) => ({ value: fromAssets(u.assets) })), totalValueSize: valueSize(toAssets(sumUtxos(utxos))) };
+      assertNone(checkTerminalInstrument(p, holding, input.terminalPolicy));
     }
     const balance = sumUtxos(utxos);
     const source = await this.feeSource(input.useSettings ?? true);
@@ -501,7 +529,9 @@ export class GcqlContract {
   /**
    * OP-RELEASE: any party, after `creditUntil`, pays `amount − releaseFee` to
    * the merchant and `releaseFee` to the treasury (both carrying the marker),
-   * and the remainder, if not empty, to `E.succParams` (INV-06).
+   * and the remainder, if not empty, to `E.succParams` (INV-06). A merchant
+   * at a protocol address (a card) is paid the same way: the marker is the
+   * only datum R-OUT-02 allows there.
    */
   async release(input: { escrow: EscrowParams; utxo?: OutRef; ttlMs?: bigint }): Promise<BuiltTx & { remainder: AssetList; successor: InstrumentParams }> {
     const e = input.escrow;

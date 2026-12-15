@@ -4,12 +4,24 @@
 // every off-chain check (R-OFF-01, R-OFF-11, R-PAY-*, R-AUTH-*). Amounts and
 // slots are bigint here and decimal strings in the arguments.
 //
-// Supported scope (what has been exercised against a real wallet): ADA only,
-// key-hash merchant and treasury, one protocol input per transaction.
+// Every flow spends every UTxO of the address (R-OFF-07) with every asset
+// it holds; a group of at most `MAX_UTXOS_PER_TX` UTxOs is one transaction
+// (`sourceGroups`). A payee is a key-hash address or a card (a spendable
+// protocol address, R-PAY-05); other script addresses are refused because
+// their Plutus version cannot be checked (R-OFF-04).
 import {
   actionToData,
+  ADA,
+  balance as sumValues,
+  canonical,
   checkOwnerWindows,
   checkPay,
+  compareOutRef,
+  isProtocolAddress,
+  isSpendableMerchant,
+  isWithin,
+  marker,
+  MAX_UTXOS_PER_TX,
   DEPTH,
   depthOf,
   type Deployment,
@@ -35,7 +47,6 @@ import {
   subtract,
   toBech32,
   withLock,
-  withoutLovelace,
   type AssetList,
   isEmpty,
   type PlutusAddress,
@@ -44,13 +55,16 @@ import {
 
 import { dataToJson } from "./data";
 import {
+  type AssetArgs,
   type DeploymentArgs,
   type EscrowRefundArgs,
   type EscrowRefundLateArgs,
   type FundArgs,
   type MerchantRefundArgs,
   type MerchantRefundLateArgs,
+  type OutRefArgs,
   type PayArgs,
+  type PayoutArgs,
   PREPARED_BY,
   type RefundOwnerArgs,
   type RefundRescueArgs,
@@ -83,8 +97,33 @@ export type PlanContext = {
   readonly runId: string;
 };
 
-/** A protocol UTxO the plan spends: its reference and lovelace (ADA only). */
-export type Source = { readonly ref: OutRef; readonly value: AssetList };
+/** One protocol UTxO: its reference and value. */
+export type SourceUtxo = { readonly ref: OutRef; readonly value: AssetList };
+/** The protocol UTxOs one transaction spends, and the sum of their values. */
+export type Source = { readonly refs: readonly OutRef[]; readonly value: AssetList };
+
+/** `utxos` as the source of one transaction. */
+export const sourceOf = (utxos: readonly SourceUtxo[]): Source => ({ refs: utxos.map((u) => u.ref), value: sumValues(utxos.map((u) => u.value)) });
+
+/**
+ * R-OFF-07: every UTxO of an address, in groups that each fit in one
+ * transaction (`MAX_UTXOS_PER_TX`), in out-ref order. More than one group
+ * means several transactions revealing the same link, submitted together.
+ */
+export function sourceGroups(utxos: readonly SourceUtxo[]): Source[] {
+  if (utxos.length === 0) throw new ProtocolError("R-OFF-07", "no balance at this card");
+  const sorted = [...utxos].sort((a, b) => compareOutRef(a.ref, b.ref));
+  const out: Source[] = [];
+  for (let i = 0; i < sorted.length; i += MAX_UTXOS_PER_TX) out.push(sourceOf(sorted.slice(i, i + MAX_UTXOS_PER_TX)));
+  return out;
+}
+
+/** A source that one transaction can spend: at least one UTxO, at most `MAX_UTXOS_PER_TX`. */
+function checked(source: Source): Source {
+  if (source.refs.length === 0) throw new ProtocolError("R-OFF-07", "no balance at this card");
+  if (source.refs.length > MAX_UTXOS_PER_TX) throw new ProtocolError("R-OFF-07", `one transaction spends at most ${MAX_UTXOS_PER_TX} UTxOs`);
+  return source;
+}
 
 const str = (n: bigint | number): string => n.toString();
 
@@ -102,23 +141,29 @@ export function deploymentArgs(gc: GcDeployment): DeploymentArgs {
 
 const common = (ctx: PlanContext) => ({ preparedBy: PREPARED_BY, runId: ctx.runId, wallet: ctx.wallet, deployment: deploymentArgs(ctx.gc) });
 
-/** The stake credential and serialized parameters of a protocol output. */
-const stateOf = (params: Params, balance: bigint): StateArgs => ({ stakeHash: paramsHash(params), balance: str(balance) });
-
-/** The single-input, ADA-only scope: the lovelace of `source`. */
-function adaOnly(source: Source): bigint {
-  if (!isEmpty(withoutLovelace(source.value))) throw new ProtocolError("R-OFF-07", "this wallet flow moves ADA only; the UTxO holds tokens");
-  return lovelaceOf(source.value);
+/** A value as the wallet's asset list: ADA as "ada"/"ada", tokens by policy and hex name. */
+export function assetArgs(value: AssetList): AssetArgs[] {
+  return canonical(value).flatMap(([policy, tokens]) =>
+    tokens.map(([name, quantity]): AssetArgs => (policy === ADA ? { policyId: "ada", assetName: "ada", quantity: str(quantity) } : { policyId: policy, assetNameHex: name, quantity: str(quantity) })),
+  );
 }
 
+/** The stake credential, lovelace and assets of a protocol output. */
+const stateOf = (params: Params, value: AssetList): StateArgs => ({ stakeHash: paramsHash(params), balance: str(lovelaceOf(value)), assets: assetArgs(value) });
+
+/** A payment of `value` to `address`. */
+const payout = (address: PlutusAddress, value: AssetList): PayoutArgs => ({ address: toBech32(address, 0), lovelace: str(lovelaceOf(value)), assets: assetArgs(value) });
+
+/** The key hash that must sign for `address` (a merchant refund, R-AUTH-01). */
 function keyPayee(address: PlutusAddress, role: string): Hex {
-  if (address.payment.type !== "key") throw new ProtocolError("R-OFF-04", `this wallet flow settles to a key-hash ${role} only`);
+  if (address.payment.type !== "key") throw new ProtocolError("R-AUTH-01", `only a key-hash ${role} signs in this wallet flow`);
   return address.payment.hash;
 }
 
 const nowSlot = (ctx: PlanContext) => slotAtOrBefore(ctx.now, ctx.timing);
-const markerData = (ref: OutRef) => dataToJson(markerToData(ref));
-const outRefArgs = (ref: OutRef) => ({ txHash: ref.txHash, index: ref.outputIndex });
+/** DEF-MARKER: the lowest spent protocol input. */
+const markerData = (source: Source) => dataToJson(markerToData(marker(source.refs)));
+const sourcesArgs = (source: Source): OutRefArgs[] => [...source.refs].sort(compareOutRef).map((ref) => ({ txHash: ref.txHash, index: ref.outputIndex }));
 
 // ── Owner ────────────────────────────────────────────────────────────────────
 
@@ -132,39 +177,38 @@ export function planFund(ctx: PlanContext, params: InstrumentParams, amount: big
   const data = paramsToData(p);
   return {
     ...common(ctx),
-    state: { ...stateOf(p, amount), paramsData: dataToJson(data), paramsCbor: serialiseDataHex(data) },
+    state: { ...stateOf(p, lovelace(amount)), paramsData: dataToJson(data), paramsCbor: serialiseDataHex(data) },
     windows: { cancel: str(params.cancelWindow), credit: str(params.creditWindow) },
     devWindows,
   };
 }
 
-/** Lock card / Recover (OP-REFUND-OWNER): the whole balance moves to the successor locked with the depth-2 link. */
+/** Quantum Leap / Rescue (OP-REFUND-OWNER): every UTxO and asset of `source` moves to the successor locked with the depth-2 link. */
 export function planRefundOwner(ctx: PlanContext, params: InstrumentParams, link: Hex, source: Source): RefundOwnerArgs & { successor: StateArgs } {
   if (depthOf(link, params.lock) !== DEPTH.refundOwner) throw new ProtocolError("R-AUTH-03", "OP-REFUND-OWNER needs a link of depth 2");
-  const balance = adaOnly(source);
+  checked(source);
   const successor = withLock(params, link);
   return {
     ...common(ctx),
-    source: outRefArgs(source.ref),
+    sources: sourcesArgs(source),
     redeemerData: dataToJson(actionToData({ type: "RefundOwner", params, link })),
-    markerData: markerData(source.ref),
-    successor: stateOf({ kind: "instrument", params: successor }, balance),
+    markerData: markerData(source),
+    successor: stateOf({ kind: "instrument", params: successor }, source.value),
   };
 }
 
 /** OP-REFUND-RESCUE with the depth-1 link; the submitter pays the fallback sweep fee (never the principal). */
 export function planRefundRescue(ctx: PlanContext, params: InstrumentParams, link: Hex, source: Source): RefundRescueArgs {
   if (depthOf(link, params.lock) !== DEPTH.refundRescue) throw new ProtocolError("R-AUTH-03", "OP-REFUND-RESCUE needs a link of depth 1");
-  const balance = adaOnly(source);
+  checked(source);
   const fees = ctx.gc.deployment.gcql.config.fallback;
-  keyPayee(fees.treasury, "treasury");
   return {
     ...common(ctx),
-    source: outRefArgs(source.ref),
+    sources: sourcesArgs(source),
     redeemerData: dataToJson(actionToData({ type: "RefundRescue", params, link })),
-    markerData: markerData(source.ref),
-    successor: stateOf({ kind: "instrument", params: withLock(params, link) }, balance),
-    fee: { address: toBech32(fees.treasury, 0), lovelace: str(fees.sweepFee) },
+    markerData: markerData(source),
+    successor: stateOf({ kind: "instrument", params: withLock(params, link) }, source.value),
+    fee: payout(fees.treasury, lovelace(fees.sweepFee)),
   };
 }
 
@@ -173,29 +217,32 @@ export function planRefundRescue(ctx: PlanContext, params: InstrumentParams, lin
 export type PayPlan = { readonly args: PayArgs; readonly escrow: EscrowParams; readonly upper: bigint };
 
 /**
- * OP-PAY from a terminal: the whole card balance into a new escrow with the
- * fallback fee source (no settings reference input, R-SET-02). `ttlSlots`
- * bounds the upper validity (the escrow's windows start there).
+ * OP-PAY: the whole balance of `source` (every UTxO and asset) into a new
+ * escrow with the fallback fee source (no settings reference input,
+ * R-SET-02). `amount` is what the payee is owed: a value, or "all" of the
+ * source. The payee is a key-hash address or a card (`checkDestination`).
+ * `ttlSlots` bounds the upper validity (the escrow's windows start there).
  */
 export function planPay(
   ctx: PlanContext,
-  input: { params: InstrumentParams; link: Hex; source: Source; merchant: string; amount: bigint; ttlSlots?: bigint },
+  input: { params: InstrumentParams; link: Hex; source: Source; merchant: string; amount: AssetList | "all"; ttlSlots?: bigint },
 ): PayPlan {
   const { params: p, link } = input;
-  const balance = adaOnly(input.source);
+  const source = checked(input.source);
+  const balance = source.value;
   const fees: FeeSettings = ctx.gc.deployment.gcql.config.fallback;
-  const merchantAddr = fromBech32Checked(input.merchant);
-  const merchantKey = keyPayee(merchantAddr, "merchant");
-  if (merchantKey === keyPayee(fees.treasury, "treasury")) throw new ProtocolError("R-PAY-05", "merchant and treasury must have different payment credentials");
-  if (input.amount > balance) throw new ProtocolError("R-PAY-02", "the payment exceeds the card balance");
-  const remainder = balance - input.amount;
-  if (remainder !== 0n && remainder < MIN_REMAINDER) throw new ProtocolError("R-PAY-02", "leave at least 2 ADA on the card, or charge its exact balance");
+  const scriptHash = ctx.gc.deployment.gcql.scriptHash;
+  const merchantAddr = checkDestination(input.merchant, scriptHash);
+  const amount = input.amount === "all" ? canonical(balance) : canonical(input.amount);
+  if (!isWithin(amount, balance)) throw new ProtocolError("R-PAY-01", "the payment exceeds the card balance");
+  const remainder = subtract(balance, amount);
+  if (!isEmpty(remainder) && lovelaceOf(remainder) < MIN_REMAINDER) throw new ProtocolError("R-PAY-01", "leave at least 2 ADA on the card, or charge its exact balance");
   const slot = nowSlot(ctx);
   const untilSlot = slot + (input.ttlSlots ?? PLAN_SLOTS);
   const upper = slotToPosix(untilSlot, ctx.timing);
   const escrow: EscrowParams = {
     merchantAddr,
-    amount: lovelace(input.amount),
+    amount,
     treasuryAddr: fees.treasury,
     releaseFee: fees.releaseFee,
     sweepFee: fees.sweepFee,
@@ -203,15 +250,15 @@ export function planPay(
     creditUntil: upper + p.creditWindow,
     succParams: withLock(p, link),
   };
-  const violations = checkPay({ scriptHash: ctx.gc.deployment.gcql.scriptHash, params: p, link, escrow, balance: lovelace(balance), feeSource: fees, upper });
+  const violations = checkPay({ scriptHash, params: p, link, escrow, balance, feeSource: fees, upper });
   if (violations.length > 0) throw new ProtocolError(violations[0]!.anchor, violations[0]!.message);
   // The lower bound only tolerates a wallet tip behind the local clock; OP-PAY constrains the upper bound.
   const fromSlot = slot - PLAN_SLOTS > ctx.timing.zeroSlot ? slot - PLAN_SLOTS : ctx.timing.zeroSlot;
   const args: PayArgs = {
     ...common(ctx),
-    source: outRefArgs(input.source.ref),
+    sources: sourcesArgs(source),
     redeemerData: dataToJson(actionToData({ type: "Pay", params: p, link, escrow })),
-    markerData: markerData(input.source.ref),
+    markerData: markerData(source),
     successor: stateOf({ kind: "escrow", params: escrow }, balance),
     fromSlot: str(fromSlot),
     untilSlot: str(untilSlot),
@@ -219,28 +266,28 @@ export function planPay(
   return { args, escrow, upper };
 }
 
-/** OP-RELEASE after `creditUntil`: merchant and treasury with the escrow's recorded fees, remainder to the successor. */
+/**
+ * OP-RELEASE after `creditUntil`: `amount − releaseFee` (every asset) to the
+ * merchant, which may be a card, `releaseFee` to the treasury, both with the
+ * marker, and the remainder, if any, to the successor.
+ */
 export function planRelease(ctx: PlanContext, escrow: EscrowParams, source: Source): ReleaseArgs {
-  const balance = adaOnly(source);
-  if (!isEmpty(withoutLovelace(escrow.amount))) throw new ProtocolError("R-OFF-07", "this wallet flow settles ADA only");
-  const amount = lovelaceOf(escrow.amount);
-  if (amount > balance) throw new ProtocolError("INV-06", "the escrow balance is below its amount");
-  keyPayee(escrow.merchantAddr, "merchant");
-  keyPayee(escrow.treasuryAddr, "treasury");
-  const remainder = lovelaceOf(subtract(lovelace(balance), escrow.amount));
+  if (checked(source).refs.length !== 1) throw new ProtocolError("R-INP-02", "an escrow spend has exactly one script input");
+  if (!isWithin(escrow.amount, source.value)) throw new ProtocolError("INV-06", "the escrow balance is below its amount");
+  const remainder = subtract(source.value, escrow.amount);
   const fromSlot = slotAtOrBefore(escrow.creditUntil, ctx.timing) + 1n;
   const slot = nowSlot(ctx);
   return {
     ...common(ctx),
-    source: outRefArgs(source.ref),
+    sources: sourcesArgs(source),
     redeemerData: dataToJson(actionToData({ type: "Release", escrow })),
-    markerData: markerData(source.ref),
+    markerData: markerData(source),
     successor: stateOf({ kind: "instrument", params: escrow.succParams }, remainder),
     fromSlot: str(fromSlot),
     untilSlot: str((slot > fromSlot ? slot : fromSlot) + PLAN_SLOTS),
-    merchant: { address: toBech32(escrow.merchantAddr, 0), lovelace: str(amount - escrow.releaseFee) },
-    treasury: { address: toBech32(escrow.treasuryAddr, 0), lovelace: str(escrow.releaseFee) },
-    emptySuccessor: remainder === 0n,
+    merchant: payout(escrow.merchantAddr, subtract(escrow.amount, lovelace(escrow.releaseFee))),
+    treasury: payout(escrow.treasuryAddr, lovelace(escrow.releaseFee)),
+    emptySuccessor: isEmpty(remainder),
   };
 }
 
@@ -281,17 +328,17 @@ export function planOwnerRefund(ctx: PlanContext, input: { pay: ObservedPay; own
   const e = input.pay.escrow;
   if (!isOwnersEscrow(input.pay, input.owned, ctx.gc.deployment.gcql.scriptHash)) throw new ProtocolError("R-OFF-01", "the escrow was not created by a Pay from one of the owner's cards");
   if (depthOf(input.link, e.succParams.lock) !== DEPTH.escrowRefundOwner) throw new ProtocolError("R-AUTH-02", "the owner's escrow refund needs a link of depth 1 relative to E.succParams.lock");
-  if (input.source.ref.txHash !== input.pay.escrowRef.txHash || input.source.ref.outputIndex !== input.pay.escrowRef.outputIndex) {
+  const [ref, ...others] = input.source.refs;
+  if (!ref || others.length > 0 || ref.txHash !== input.pay.escrowRef.txHash || ref.outputIndex !== input.pay.escrowRef.outputIndex) {
     throw new ProtocolError("R-OFF-01", "the escrow UTxO is not the Pay's own output");
   }
-  const balance = adaOnly(input.source);
   const range = refundRange(ctx, e, "owner");
   const base = {
     ...common(ctx),
-    source: outRefArgs(input.source.ref),
+    sources: sourcesArgs(input.source),
     redeemerData: dataToJson(actionToData({ type: "EscrowRefundOwner", escrow: e, link: input.link })),
-    markerData: markerData(input.source.ref),
-    successor: stateOf({ kind: "instrument", params: escrowSuccessorParams(e, input.link) }, balance),
+    markerData: markerData(input.source),
+    successor: stateOf({ kind: "instrument", params: escrowSuccessorParams(e, input.link) }, input.source.value),
     fromSlot: str(range.fromSlot),
     untilSlot: str(range.untilSlot),
   };
@@ -300,14 +347,14 @@ export function planOwnerRefund(ctx: PlanContext, input: { pay: ObservedPay; own
 
 /** The merchant's refund (signed by its payment key, R-AUTH-01), or a third party's before `cancelUntil`. */
 export function planEscrowRefund(ctx: PlanContext, party: "merchant" | "third", escrow: EscrowParams, source: Source): EscrowRefundPlan {
-  const balance = adaOnly(source);
+  if (checked(source).refs.length !== 1) throw new ProtocolError("R-INP-02", "an escrow spend has exactly one script input");
   const range = refundRange(ctx, escrow, party);
   const base = {
     ...common(ctx),
-    source: outRefArgs(source.ref),
+    sources: sourcesArgs(source),
     redeemerData: dataToJson(actionToData({ type: party === "merchant" ? "EscrowRefundMerchant" : "EscrowRefundThird", escrow })),
-    markerData: markerData(source.ref),
-    successor: stateOf({ kind: "instrument", params: escrow.succParams }, balance),
+    markerData: markerData(source),
+    successor: stateOf({ kind: "instrument", params: escrow.succParams }, source.value),
     fromSlot: str(range.fromSlot),
     untilSlot: str(range.untilSlot),
   };
@@ -319,9 +366,43 @@ export function planEscrowRefund(ctx: PlanContext, party: "merchant" | "third", 
 }
 
 /** The recorded sweep fee of an escrow, paid by the submitter to the escrow's treasury. */
-function sweepFee(e: EscrowParams) {
-  keyPayee(e.treasuryAddr, "treasury");
-  return { address: toBech32(e.treasuryAddr, 0), lovelace: str(e.sweepFee) };
+const sweepFee = (e: EscrowParams): PayoutArgs => payout(e.treasuryAddr, lovelace(e.sweepFee));
+
+/**
+ * A destination a send can pay, or throws:
+ * - a Preprod address with a key-hash payment credential;
+ * - a card of this deployment (a protocol address whose stake part is a
+ *   script credential, R-PAY-05), own or someone else's;
+ * - never another script address: its Plutus version cannot be checked here
+ *   (R-OFF-04), and a Plutus V1 script could never spend the payment.
+ */
+export function checkDestination(address: string, scriptHash: Hex): PlutusAddress {
+  const parsed = fromBech32Checked(address);
+  if (isProtocolAddress(parsed, scriptHash)) {
+    if (!isSpendableMerchant(parsed, scriptHash)) throw new ProtocolError("R-PAY-05", "this card address could never be spent");
+    return parsed;
+  }
+  if (parsed.payment.type !== "key") throw new ProtocolError("R-OFF-04", "a script address other than a GC Card cannot be checked");
+  return parsed;
+}
+
+/** `checkDestination` as a yes or no, for checking an address while it is typed. */
+export function isDestination(address: string, scriptHash: Hex): boolean {
+  try {
+    checkDestination(address, scriptHash);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Is `address` a card of this deployment (a protocol address)? */
+export function isCardAddress(address: string, scriptHash: Hex): boolean {
+  try {
+    return isProtocolAddress(fromBech32Checked(address), scriptHash);
+  } catch {
+    return false;
+  }
 }
 
 function fromBech32Checked(address: string): PlutusAddress {

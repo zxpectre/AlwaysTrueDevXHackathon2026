@@ -6,11 +6,20 @@
 // Shared shape of a transaction intent:
 //   network → preprod guard → current slot/address → argument checks →
 //   Plutus Data (redeemer, settlement marker) → protocol address → buildTx →
-//   signTxs (detailedPermissions: false) → submitTxs (extras, noFail) → receipt.
+//   signTxs (detailedPermissions: false) → submitTxs (noWait, extras, noFail) → receipt.
+// The wallet submits and returns at once (`noWait`): the app follows each
+// transaction on chain until it is confirmed (or reported not completed).
 //
 // Protocol notes kept by every intent:
 // - Protocol outputs carry neither datum nor reference script; merchant and
-//   treasury settlements carry the inline marker Constr0[spentTxHash, index].
+//   treasury settlements carry the inline marker Constr0[spentTxHash, index]
+//   of the lowest spent input (a merchant that is a card is paid the same
+//   way: R-OUT-02 allows exactly that datum there).
+// - Every protocol UTxO of the spent address is an input (R-OFF-07), each
+//   with its own redeemer entry; more than fit in one transaction are spent
+//   by several child transactions revealing the same link, signed and
+//   submitted together (`payAll`, `refundOwnerAll`).
+// - Values are whole asset lists (ADA and tokens), never ADA alone.
 // - The gcql reference script is declared once, in the Plutus witness, with
 //   its `scriptSize` (the wallet needs it; repeating the same input in
 //   `referenceInputs` makes the wallet report two different script sizes).
@@ -32,13 +41,16 @@ export type DeploymentArgs = {
   readonly treasury: string;
 };
 
-/** A protocol output: the address's stake credential and its lovelace. */
-export type StateArgs = { readonly stakeHash: string; readonly balance: string };
+/** One asset of an output, as the wallet reads it (ADA is policy "ada", asset "ada"). */
+export type AssetArgs = { readonly policyId: string; readonly assetName?: string; readonly assetNameHex?: string; readonly quantity: string };
+/** A protocol output: the address's stake credential, its lovelace and every asset it holds. */
+export type StateArgs = { readonly stakeHash: string; readonly balance: string; readonly assets: readonly AssetArgs[] };
 export type OutRefArgs = { readonly txHash: string; readonly index: number };
-export type PayoutArgs = { readonly address: string; readonly lovelace: string };
+/** A payment to an address: its lovelace and every asset it receives. */
+export type PayoutArgs = { readonly address: string; readonly lovelace: string; readonly assets: readonly AssetArgs[] };
 
 type Common = { readonly preparedBy: string; readonly runId: string; readonly wallet: string; readonly deployment: DeploymentArgs };
-type Spend = Common & { readonly source: OutRefArgs; readonly redeemerData: DataJson; readonly markerData: DataJson; readonly successor: StateArgs };
+type Spend = Common & { readonly sources: readonly OutRefArgs[]; readonly redeemerData: DataJson; readonly markerData: DataJson; readonly successor: StateArgs };
 type Timed = { readonly fromSlot: string; readonly untilSlot: string };
 
 export type FundArgs = Common & { readonly state: StateArgs & { readonly paramsData: DataJson; readonly paramsCbor: string }; readonly windows: { readonly cancel: string; readonly credit: string }; readonly devWindows: boolean };
@@ -58,6 +70,8 @@ const EXPIRED = "This plan has expired. Start the action again from GC Card.";
 const TOO_EARLY = "This action is not valid yet. Wait until it becomes available in GC Card.";
 
 const ada = (quantity: string) => [{ policyId: "ada", assetName: "ada", quantity }];
+/** The asset list at `path` (`AssetArgs[]`). */
+const assetsAt = (path: string) => `{get('${path}.assets')}`;
 
 /** Network guard, slot and current address: the first nodes of every intent. */
 const context = {
@@ -70,7 +84,7 @@ const context = {
 /** The arguments were prepared by this app for this wallet (the role's wallet must run the intent). */
 const checkArgs = {
   type: "macro",
-  run: `{assert(and(eq(get('args.preparedBy'),'${PREPARED_BY}'),eq(get('args.deployment.network'),'preprod'),not(isEmptyString(get('args.deployment.gcqlHash'))),eq(get('cache.address'),get('args.wallet'))),'${REGENERATE} Use the wallet connected for this role.')}`,
+  run: `{assert(and(eq(get('args.preparedBy'),'${PREPARED_BY}'),eq(get('args.deployment.network'),'preprod'),not(isEmptyString(get('args.deployment.gcqlHash'))),eq(get('cache.address'),get('args.wallet'))),'${REGENERATE} Use the wallet connected to GC Card.')}`,
 };
 
 const notExpired = { type: "macro", run: `{assert(cmpBigNum('lt',get('cache.slot'),subBigNum(get('args.untilSlot'),'30')),'${EXPIRED}')}` };
@@ -84,8 +98,20 @@ const protocolAddress = (name: string, stakePath: string) => ({
   addr: { spendScriptHashHex: "{get('args.deployment.gcqlHash')}", stakeScriptHashHex: `{get('${stakePath}')}` },
 });
 
-/** The gcql reference script, declared once with its size, and the spend of `source` with the redeemer. */
-const gcqlWitness = {
+/** The item ID of the `i`-th spent protocol UTxO: its input and the redeemer entry that consumes it share it. */
+export const sourceKey = (i: number): string => `source${i}`;
+
+/** How many protocol UTxOs `args` spends (none when the shape is sampled without arguments). */
+const sourceCount = (args: object): number => {
+  const sources = (args as { sources?: unknown }).sources;
+  return Array.isArray(sources) ? sources.length : 0;
+};
+
+/**
+ * The gcql reference script, declared once with its size, and one redeemer
+ * entry per spent protocol UTxO (each consumes exactly its own input ID).
+ */
+const gcqlWitness = (count: number) => ({
   plutus: {
     scripts: [
       {
@@ -95,23 +121,33 @@ const gcqlWitness = {
         scriptSize: "{get('args.deployment.reference.scriptSize')}",
       },
     ],
-    consumers: [{ scriptHashHex: "{get('args.deployment.gcqlHash')}", redeemer: { type: "spend", itemIdPattern: "source", dataHex: "{get('cache.redeemer.dataHex')}" } }],
+    consumers: Array.from({ length: count }, (_, i) => ({ scriptHashHex: "{get('args.deployment.gcqlHash')}", redeemer: { type: "spend", itemIdPattern: sourceKey(i), dataHex: "{get('cache.redeemer.dataHex')}" } })),
   },
-};
+});
 
-const sourceInput = { source: { txHash: "{get('args.source.txHash')}", index: "{get('args.source.index')}", idPattern: "source" } };
+/** Every spent protocol UTxO, each with its own item ID. */
+const sourceInputs = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, i) => [sourceKey(i), { txHash: `{get('args.sources.${i}.txHash')}`, index: `{get('args.sources.${i}.index')}`, idPattern: sourceKey(i) }]));
+
+/** Inputs and witnesses of a transaction spending the protocol UTxOs of `args`. */
+const spending = (args: object) => {
+  const count = sourceCount(args);
+  return { inputs: sourceInputs(count), witnesses: gcqlWitness(count) };
+};
 const ttl = { from: "{get('args.fromSlot')}", until: "{get('args.untilSlot')}" };
 const options = { collateralCoinSelection: "LASLAD", autoProvision: { workspaceNativeScript: true }, autoOptionalSigners: { nativeScript: true } };
 
-/** A protocol output: no datum, no reference script. */
-const protocolOutput = (quantity: string, disabled?: string) => ({ idPattern: "protocol", address: "{get('cache.protocol')}", assets: ada(quantity), ...(disabled ? { disabled } : {}) });
-/** A settlement to a merchant or treasury, carrying the marker of the spent input. */
-const settlement = (path: string) => ({ address: `{get('${path}.address')}`, assets: ada(`{get('${path}.lovelace')}`), datum: { datumHex: "{get('cache.marker.dataHex')}" } });
+/** A protocol output with every asset of `path`: no datum, no reference script. */
+const protocolOutput = (path: string, disabled?: string) => ({ idPattern: "protocol", address: "{get('cache.protocol')}", assets: assetsAt(path), ...(disabled ? { disabled } : {}) });
+/** A settlement to a merchant (an address or a card) or a treasury, carrying the marker of the spent input. */
+const settlement = (path: string) => ({ address: `{get('${path}.address')}`, assets: assetsAt(path), datum: { datumHex: "{get('cache.marker.dataHex')}" } });
 
-/** Sign, submit (keeping failures in the report) and export the receipt. */
+/** Submit without waiting for confirmations, keeping each transaction's submission error in the report. */
+const submit = { type: "submitTxs", txs: "{get('cache.sign')}", mode: "noWait", extras: true, noFail: true };
+
+/** Sign, submit and export the receipt. */
 const finish = {
   sign: { type: "signTxs", detailedPermissions: false, txs: { transaction: "{get('cache.build.txHex')}" } },
-  submit: { type: "submitTxs", txs: "{get('cache.sign')}", mode: "sequential", extras: true, noFail: true },
+  submit,
   receipt: {
     type: "macro",
     run: {
@@ -181,7 +217,7 @@ export const fund = (args: FundArgs): Gcscript =>
     params: plutusData("args.state.paramsData"),
     cbor: { type: "macro", run: `{assert(eq(get('cache.params.dataHex'),get('args.state.paramsCbor')),'${REGENERATE}')}` },
     protocol: protocolAddress("GC Card", "args.state.stakeHash"),
-    build: { type: "buildTx", tx: { outputs: { protocol: protocolOutput("{get('args.state.balance')}") }, options } },
+    build: { type: "buildTx", tx: { outputs: { protocol: protocolOutput("args.state") }, options } },
     ...finish,
   });
 
@@ -192,7 +228,7 @@ export const refundOwner = (args: RefundOwnerArgs): Gcscript =>
     validate: checkArgs,
     redeemer: plutusData("args.redeemerData"),
     protocol: protocolAddress("GC Card successor", "args.successor.stakeHash"),
-    build: { type: "buildTx", tx: { inputs: sourceInput, witnesses: gcqlWitness, outputs: { protocol: protocolOutput("{get('args.successor.balance')}") }, options } },
+    build: { type: "buildTx", tx: { ...spending(args), outputs: { protocol: protocolOutput("args.successor") }, options } },
     ...finish,
   });
 
@@ -206,47 +242,115 @@ export const refundRescue = (args: RefundRescueArgs): Gcscript =>
     protocol: protocolAddress("GC Card successor", "args.successor.stakeHash"),
     build: {
       type: "buildTx",
-      tx: { inputs: sourceInput, witnesses: gcqlWitness, outputs: { protocol: protocolOutput("{get('args.successor.balance')}"), treasury: settlement("args.fee") }, options },
+      tx: { ...spending(args), outputs: { protocol: protocolOutput("args.successor"), treasury: settlement("args.fee") }, options },
     },
     ...finish,
   });
 
 // ── Merchant ─────────────────────────────────────────────────────────────────
 
-/** OP-PAY: the terminal moves the whole balance into the escrow (fallback fee source). */
-export const pay = (args: PayArgs): Gcscript =>
-  script("pay", "GC Card · Charge card", args, {
+/**
+ * OP-PAY: the terminal moves the whole balance into the escrow (fallback fee
+ * source). `title` names it in the wallet: a charge, or the owner's send.
+ */
+export const pay = (args: PayArgs, title = "GC Card · Charge card"): Gcscript =>
+  script("pay", title, args, {
     ...context,
     validate: checkArgs,
     notExpired,
     redeemer: plutusData("args.redeemerData"),
     protocol: protocolAddress("GC Card escrow", "args.successor.stakeHash"),
-    build: { type: "buildTx", tx: { inputs: sourceInput, witnesses: gcqlWitness, ttl, outputs: { protocol: protocolOutput("{get('args.successor.balance')}") }, options } },
+    build: { type: "buildTx", tx: { ...spending(args), ttl, outputs: { protocol: protocolOutput("args.successor") }, options } },
     ...finish,
   });
 
 /** OP-RELEASE after creditUntil: merchant and treasury settlements, remainder (if any) to the successor. */
-export const release = (args: ReleaseArgs): Gcscript =>
-  script("release", "GC Card · Collect payment", args, {
+export const release = (args: ReleaseArgs, title = "GC Card · Collect payment"): Gcscript => script("release", title, args, { ...releaseRun(args), ...finish });
+
+/** `items` is keyed by `batchKey(i)`, so each child reads its own arguments by name. */
+export type BatchArgs<T> = Common & { readonly items: Readonly<Record<string, T>> };
+export type ReleaseAllArgs = BatchArgs<ReleaseArgs>;
+export type PayAllArgs = BatchArgs<PayArgs>;
+export type RefundOwnerAllArgs = BatchArgs<RefundOwnerArgs>;
+
+/** The key of the `i`-th transaction of a batch run (in the script, its signature and its receipt). */
+export const batchKey = (i: number): string => `p${i}`;
+
+/**
+ * Several transactions with one approval: each is built by an isolated child
+ * script with its own arguments, then one signature and one submission for
+ * all of them. The receipt reports each transaction separately: one may fail
+ * while the others land. `child` is the run of one transaction.
+ */
+function batch<T extends object>(exportAs: string, title: string, args: BatchArgs<T>, child: (itemArgs: T) => object): Gcscript {
+  const items = args.items ?? {};
+  const keys = Object.keys(items);
+  const children = Object.fromEntries(keys.map((k) => [k, { type: "script", isolateCache: true, args: `{get('args.items.${k}')}`, return: { mode: "last" }, run: child(items[k]!) }]));
+  return script(exportAs, title, args, {
     ...context,
     validate: checkArgs,
-    phase,
-    notExpired,
-    redeemer: plutusData("args.redeemerData"),
-    marker: plutusData("args.markerData"),
-    protocol: protocolAddress("GC Card successor", "args.successor.stakeHash"),
-    build: {
-      type: "buildTx",
-      tx: {
-        inputs: sourceInput,
-        witnesses: gcqlWitness,
-        ttl,
-        outputs: { merchant: settlement("args.merchant"), treasury: settlement("args.treasury"), protocol: protocolOutput("{get('args.successor.balance')}", "{get('args.emptySuccessor')}") },
-        options,
+    ...children,
+    sign: { type: "signTxs", detailedPermissions: false, txs: Object.fromEntries(keys.map((k) => [k, `{get('cache.${k}.txHex')}`])) },
+    submit,
+    receipt: {
+      type: "macro",
+      run: {
+        runId: "{get('args.runId')}",
+        address: "{get('cache.address')}",
+        items: Object.fromEntries(keys.map((k) => [k, { txHash: `{get('cache.${k}.txHash')}`, indexMap: `{get('cache.${k}.indexMap.output')}` }])),
+        transactions: "{get('cache.submit.txsExtended')}",
       },
     },
-    ...finish,
   });
+}
+
+/** The run of one OP-RELEASE (also each child of Collect all). */
+const releaseRun = (args: object) => ({
+  ...context,
+  validate: checkArgs,
+  phase,
+  notExpired,
+  redeemer: plutusData("args.redeemerData"),
+  marker: plutusData("args.markerData"),
+  protocol: protocolAddress("GC Card successor", "args.successor.stakeHash"),
+  build: {
+    type: "buildTx",
+    tx: {
+      ...spending(args),
+      ttl,
+      outputs: { merchant: settlement("args.merchant"), treasury: settlement("args.treasury"), protocol: protocolOutput("args.successor", "{get('args.emptySuccessor')}") },
+      options,
+    },
+  },
+});
+
+/** Collect all: one OP-RELEASE transaction per payment (an escrow spend has exactly one script input, R-INP-02). */
+export const releaseAll = (args: ReleaseAllArgs): Gcscript => batch("releaseAll", "GC Card · Collect all payments", args, releaseRun);
+
+/**
+ * OP-PAY of a card whose UTxOs do not fit in one transaction (R-OFF-07): one
+ * Pay per group of UTxOs, each revealing the same link (so each escrow has
+ * the same successor and destination), signed and submitted together.
+ */
+export const payAll = (args: PayAllArgs, title = "GC Card · Send from your card"): Gcscript =>
+  batch("payAll", title, args, (item) => ({
+    ...context,
+    validate: checkArgs,
+    notExpired,
+    redeemer: plutusData("args.redeemerData"),
+    protocol: protocolAddress("GC Card escrow", "args.successor.stakeHash"),
+    build: { type: "buildTx", tx: { ...spending(item), ttl, outputs: { protocol: protocolOutput("args.successor") }, options } },
+  }));
+
+/** OP-REFUND-OWNER of a card whose UTxOs do not fit in one transaction (R-OFF-07): one move per group, same link, one approval. */
+export const refundOwnerAll = (args: RefundOwnerAllArgs): Gcscript =>
+  batch("refundOwnerAll", "GC Card · Move card balance forward", args, (item) => ({
+    ...context,
+    validate: checkArgs,
+    redeemer: plutusData("args.redeemerData"),
+    protocol: protocolAddress("GC Card successor", "args.successor.stakeHash"),
+    build: { type: "buildTx", tx: { ...spending(item), outputs: { protocol: protocolOutput("args.successor") }, options } },
+  }));
 
 // ── Escrow refunds ───────────────────────────────────────────────────────────
 
@@ -266,11 +370,10 @@ function escrowRefund(shape: RefundShape, args: object): Gcscript {
     build: {
       type: "buildTx",
       tx: {
-        inputs: sourceInput,
-        witnesses: gcqlWitness,
+        ...spending(args),
         ttl,
         ...(shape.merchant ? { requiredSigners: ["{get('args.merchantKeyHash')}"] } : {}),
-        outputs: { protocol: protocolOutput("{get('args.successor.balance')}"), ...(fee ? { treasury: settlement("args.fee") } : {}) },
+        outputs: { protocol: protocolOutput("args.successor"), ...(fee ? { treasury: settlement("args.fee") } : {}) },
         options,
       },
     },
@@ -296,7 +399,10 @@ export const USER_INTENTS = {
   fund,
   pay,
   release,
+  releaseAll,
+  payAll,
   refundOwner,
+  refundOwnerAll,
   refundRescue,
   escrowRefundOwnerEarly,
   escrowRefundOwnerLate,

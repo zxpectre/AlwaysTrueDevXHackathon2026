@@ -1,4 +1,4 @@
-// The owner's monitor (R-OFF-16, R-OFF-09, R-OFF-01) on the emulator: it
+// The owner's monitor (R-OFF-16, R-OFF-09, R-OFF-01, R-OFF-18) on the emulator: it
 // finds every Pay from the chain alone, refunds the ones it does not
 // recognize, and recovers left-out UTxOs only once their escrow ended.
 import { describe, expect, it } from "vitest";
@@ -107,11 +107,32 @@ describe("owner monitor", () => {
     expect(snap.review.actions.map((a) => a.kind)).toEqual(["refund-escrow"]);
   }, TIMEOUT);
 
-  it("R-OFF-16 warns when an instrument holds several UTxOs", async () => {
+  it("R-OFF-16: several UTxOs at an instrument are not a warning", async () => {
     const s = await deployScenario();
     const p = await s.fund();
     s.em.fund(instrumentAddress(s.deployment.gcql.scriptHash, p), 3n * ADA);
     const snap = await scan(s);
-    expect(snap.review.warnings.map((w) => w.anchor)).toEqual(["R-OFF-16"]);
+    expect(snap.positions[0]!.utxos).toHaveLength(2);
+    expect(snap.review.warnings).toEqual([]);
+  }, TIMEOUT);
+
+  it("R-OFF-18: an open send to a card that gets burned is refunded, even when approved", async () => {
+    const s = await deployScenario();
+    const p = await s.fund();
+    const card = s.params(10);
+    const to = instrumentAddress(s.deployment.gcql.scriptHash, card);
+    const send = await s.as(s.owner).pay({ skipTerminalPolicy: true, params: p, link: s.chain.links[1]!, merchantAddr: to, amount: lovelace(5n * ADA) });
+    s.submit(send);
+    const approved: Approval = { lock: s.chain.links[0]!, merchant: to, maxAmount: lovelace(5n * ADA) };
+    let snap = await scan(s, [approved]);
+    expect(snap.pays.map((x) => [x.recognized, x.destinationBurned])).toEqual([[true, false]]);
+    expect(snap.review.actions).toEqual([]);
+    // The card is spent from (burned) while the send is still open.
+    s.em.fund(to, 2n * ADA);
+    s.submit(await s.as(s.owner).refundOwner({ params: card, link: s.chain.links[12]! }));
+    snap = await scan(s, [approved]);
+    expect(snap.pays.map((x) => x.destinationBurned)).toEqual([true]);
+    expect(snap.review.actions.map((a) => (a.kind === "refund-escrow" ? a.reason : a.kind))).toEqual(["destination-burned"]);
+    expect(snap.review.warnings.map((w) => w.anchor)).toEqual(["R-OFF-18"]);
   }, TIMEOUT);
 });

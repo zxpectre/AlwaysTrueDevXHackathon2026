@@ -52,7 +52,7 @@ The same function runs as Vite middleware in development. Transactions never pas
 
 Every wallet action is a GCScript intent run by GameChanger Wallet (`src/gc/`):
 
-- `intents.ts`: one exported function per intent, named after it (`connect`, `prepareWallet`, `fund`, `pay`, `release`, `refundOwner`, `refundRescue`, `escrowRefundOwnerEarly`/`Late`, `escrowRefundMerchantEarly`/`Late`, `escrowRefundThird`). Intents hold no deployment value: everything comes from their arguments. The protocol script is spent by reference with its `scriptSize`; protocol outputs carry no datum and no reference script; settlements carry the marker of the spent input.
+- `intents.ts`: one exported function per intent, named after it (`connect`, `prepareWallet`, `fund`, `pay`, `payAll`, `release`, `releaseAll`, `refundOwner`, `refundOwnerAll`, `refundRescue`, `escrowRefundOwnerEarly`/`Late`, `escrowRefundMerchantEarly`/`Late`, `escrowRefundThird`). Intents hold no deployment value: everything comes from their arguments. The protocol script is spent by reference with its `scriptSize`; every spent protocol UTxO is an input with its own redeemer entry; outputs carry whole asset lists (ADA and tokens); protocol outputs carry no datum and no reference script; settlements, also to a merchant that is a card, carry the marker of the lowest spent input. The `…All` intents build one transaction per item in an isolated child script and sign and submit them together.
 - `plan.ts`: the arguments of each intent, computed with the library (the same checks as the library's own builders: link depth, owner windows, R-OFF-01, accounting, validity ranges with room for a wallet tip behind the local clock). Amounts travel as decimal strings.
 - `transport.ts`: the wallet URL (encoded, then decoded back and compared before use) and the result that returns to the app (`?result=`), handed over to the tab that launched the run when the result opens in a new tab.
 - `returns.ts`: a result is untrusted input. It must name one intent, match a launched run of that intent and wallet, and report its transaction; anything else is ignored.
@@ -84,7 +84,7 @@ Card states come from the chain only, never from a tap (`domain/cards.ts`):
 
 When the app opens, every 30 s while the tab is visible, and when the tab returns, the session:
 
-1. scans each opened card wallet (positions, Pays and their outcomes), derives the cards and sends the due notices: one per new Pay ("12 ₳ paid with Card 7 · Refund before 15:10"), and a reminder 10 minutes before the free refund of an unrecognized Pay ends;
+1. scans each opened card wallet (positions, Pays and their outcomes), derives the cards and sends the due notices to the bell (and as a toast or system notification): one per new Pay ("12 ₳ paid with Card 7 · Refund before 15:10"), a reminder 10 minutes before the free refund of an unrecognized Pay ends, an open send whose destination card was spent from since (R-OFF-18), and value that reached a used card;
 2. updates the status of the merchant's own payments: Sent → Confirming → Available → Collected or Refunded;
 3. confirms this device's submitted transactions.
 
@@ -97,8 +97,9 @@ Unlocking or importing a wallet derives its 65,536 links in a Web Worker (`domai
 | Action | Who | Protocol operation |
 |---|---|---|
 | Add funds | Owner | Create the instrument at the active card's position (single deposit, minimum release fee + merchant min-ADA) |
-| Lock card / Recover | Owner | `OP-REFUND-OWNER` with the depth-2 link |
-| Refund (unrecognized Pay) | Owner | Owner escrow refund with the escrow link |
+| Quantum Leap / Rescue | Owner | `OP-REFUND-OWNER` with the depth-2 link: every UTxO and token of the card; more than `MAX_UTXOS_PER_TX` UTxOs in several transactions with one approval (`refundOwnerAll`) |
+| Send / Send all | Owner | `OP-PAY` to the destination chosen in `DestinationPicker` (the linked wallet, the active card of an unlocked wallet, or any key address or card pasted in); Send all moves every UTxO and token (`payAll` when it takes several transactions). This app delivers it with `OP-RELEASE` once available |
+| Refund (unrecognized Pay, or a send whose destination card was burned) | Owner | Owner escrow refund with the escrow link |
 | Charge | Merchant | `OP-PAY` after the terminal checks |
 | Collect | Merchant | `OP-RELEASE` after `creditUntil` |
 | Refund | Merchant | Merchant escrow refund |
@@ -116,8 +117,11 @@ Each goes through `session.launch`: it plans the intent with the role's wallet, 
 | R-OFF-09: deposits only to the active card; value at a burned position raises "Recover now" | `views/Cards.tsx`, `domain/cards.ts` |
 | R-OFF-10: chain seed from the master secret, wallet index and network | `domain/secret.ts` |
 | R-OFF-11: refund windows of at least 1 hour with 30 minutes between them | `views/Wallets.tsx` (`windowsValid`) |
-| R-OFF-12: the terminal refuses cards with one UTxO missing, low ADA, a value near `maxValueSize` or a long window | `services/terminal.ts` (`checkCard`) |
-| R-OFF-16: monitor, notify each Pay, warn on several deposits, large values and unpriced tokens | `services/monitor.ts`, `domain/cards.ts` (`cardWarnings`), `state/session.tsx` |
+| R-OFF-04 / R-PAY-05: a destination is a key address or a card that can receive; other script addresses and unspendable cards are refused | `gc/plan.ts` (`checkDestination`) |
+| R-OFF-07: every UTxO of the address is spent, at most `MAX_UTXOS_PER_TX` per transaction | `gc/plan.ts` (`sourceGroups`), `services/ops.ts` |
+| R-OFF-12: the terminal refuses cards with no balance, more UTxOs than one Pay spends, low ADA, a total value near `maxValueSize` or a long window | `services/terminal.ts` (`checkCard`) |
+| R-OFF-16: monitor, notify each Pay, warn on more deposits than one Pay spends and large values (tokens alone are no warning) | `services/monitor.ts`, `domain/cards.ts` (`cardWarnings`), `state/session.tsx` |
+| R-OFF-18: notify an open send whose destination card was burned; the owner may refund it (never automatic) | `services/monitor.ts` (`dueNotices`), `views/Notifications.tsx`, `views/Cards.tsx` |
 
 ### Deliberate departures
 

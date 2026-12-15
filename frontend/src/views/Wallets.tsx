@@ -12,7 +12,7 @@ import { useSession } from "../state/session";
 import { useStore } from "../state/store";
 import { baseParams } from "../services/ops";
 import { Icon } from "../ui/Icon";
-import { Segmented, Sheet } from "../ui/widgets";
+import { Segmented, Sheet, useEscape } from "../ui/widgets";
 
 type Windows = { preset: WindowPreset; cancelWindow: bigint; creditWindow: bigint };
 const MINUTE = 60_000n;
@@ -160,7 +160,7 @@ function Protect({ onPasscode, onBiometric }: { onPasscode: (p: string) => void;
 
 const newId = () => crypto.randomUUID();
 
-export function NewWallet({ onClose }: { onClose: () => void }) {
+export function NewWallet({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
   const { t, state } = useStore();
   const save = useSaveWallet();
   const [step, setStep] = useState<"form" | "words" | "confirm" | "protect">("form");
@@ -238,7 +238,7 @@ export function NewWallet({ onClose }: { onClose: () => void }) {
           </div>
         </form>
       ) : (
-        <Protect onPasscode={async (passcode) => (await save(wallet, secret, { passcode })) && onClose()} onBiometric={async () => (await save(wallet, secret, { prf: true })) && (onClose(), true)} />
+        <Protect onPasscode={async (passcode) => (await save(wallet, secret, { passcode })) && onCreated()} onBiometric={async () => (await save(wallet, secret, { prf: true })) && (onCreated(), true)} />
       )}
     </Sheet>
   );
@@ -254,6 +254,7 @@ export function ImportWallet({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState("");
   const [windows, setWindows] = useState<Windows>({ preset: "standard", ...WINDOW_PRESETS.standard });
   const [busy, setBusy] = useState(false);
+  const [duplicate, setDuplicate] = useState<string>();
   const words = text.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const secret = words.length === 24 ? secretOf(words) : undefined;
   const nameOk = validName(name, state.wallets);
@@ -271,6 +272,10 @@ export function ImportWallet({ onClose }: { onClose: () => void }) {
     setBusy(true);
     const netId = networkIdOf(config.network);
     const chain = await walletChainAsync(secret, idx, netId);
+    // The same words and number already in the app: a second copy would share its locks.
+    const twin = state.wallets.find((w) => w.lock0 === chain.lock0);
+    setDuplicate(twin?.name);
+    if (twin) return setBusy(false);
     const candidates: Windows[] = [windows, ...(["standard", "quick"] as const).map((preset) => ({ preset, ...WINDOW_PRESETS[preset] }))];
     let found: Windows | undefined;
     for (const w of candidates) {
@@ -299,12 +304,12 @@ export function ImportWallet({ onClose }: { onClose: () => void }) {
         >
           <label>
             <span className="field-label">{t("backup.import")}</span>
-            <textarea className="field" rows={4} autoCapitalize="none" autoComplete="off" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />
+            <textarea className="field" rows={4} autoCapitalize="none" autoComplete="off" spellCheck={false} value={text} onChange={(e) => (setText(e.target.value), setDuplicate(undefined))} />
             {words.length === 24 && !secret ? <span className="field-error">{t("backup.invalid")}</span> : null}
           </label>
           <label>
             <span className="field-label">{t("wallets.index")}</span>
-            <input className="field" inputMode="numeric" value={index} onChange={(e) => setIndex(e.target.value)} />
+            <input className="field" inputMode="numeric" value={index} onChange={(e) => (setIndex(e.target.value), setDuplicate(undefined))} />
           </label>
           <label>
             <span className="field-label">{t("wallets.name")}</span>
@@ -312,6 +317,11 @@ export function ImportWallet({ onClose }: { onClose: () => void }) {
             {name !== "" && !nameOk ? <span className="field-error">{t("wallets.nameInvalid")}</span> : null}
           </label>
           <WindowPicker value={windows} onChange={setWindows} />
+          {duplicate !== undefined ? (
+            <p className="inline-message danger" role="alert">
+              {t("wallets.alreadyImported", { name: duplicate })}
+            </p>
+          ) : null}
           <button type="submit" className="primary-button" disabled={!secret || !nameOk || idx === undefined || !windowsValid(windows) || busy}>
             {busy ? <Icon name="loader-circle" className="spinner" /> : null} {t("common.continue")}
           </button>
@@ -334,8 +344,11 @@ export function ImportWallet({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** Open a wallet's secret: biometrics or the passcode, with the lockout. */
-export function Unlock({ wallet, onClose }: { wallet: CardWallet; onClose: () => void }) {
+/**
+ * The lock: a splash with the app's logo over everything. It never traps
+ * the user: another wallet (or a new one) and "Not now" are always there.
+ */
+export function Unlock({ wallet, onClose, onWallets }: { wallet: CardWallet; onClose: () => void; onWallets: () => void }) {
   const { t, lang } = useStore();
   const { unlock, vault } = useSession();
   const [code, setCode] = useState("");
@@ -344,37 +357,49 @@ export function Unlock({ wallet, onClose }: { wallet: CardWallet; onClose: () =>
   useEffect(() => {
     void vault.get<{ kind: "prf" | "passcode" }>(`secret.${wallet.id}`).then((s) => setKind(s?.kind));
   }, [vault, wallet.id]);
+  useEscape(onClose);
 
   const attempt = async (passcode?: string) => {
     const result = await unlock(wallet, passcode);
     if (result.ok) return onClose();
     setCode("");
-    const now = Date.now();
-    if (result.lockout.lockedUntil > now) setError(t("lock.locked", { time: formatTime(result.lockout.lockedUntil, lang) }));
+    if (result.lockout.lockedUntil > Date.now()) setError(t("lock.locked", { time: formatTime(result.lockout.lockedUntil, lang) }));
     else setError(t("lock.wrong", { n: LOCKOUT_ATTEMPTS - (result.lockout.failures % LOCKOUT_ATTEMPTS) }));
   };
   return (
-    <Sheet title={`${t("lock.title")} · ${wallet.name}`} onClose={onClose}>
-      {kind === "prf" ? (
-        <>
-          {error ? <p className="inline-message danger">{error}</p> : null}
-          <button type="button" className="primary-button" style={{ width: "100%" }} onClick={() => void attempt()}>
-            <Icon name="shield-check" /> {t("lock.biometric")}
-          </button>
-        </>
-      ) : (
-        <PasscodeInput
-          label={t("lock.passcode")}
-          value={code}
-          error={error}
-          onChange={(v) => {
-            setCode(v);
-            setError(undefined);
-            if (v.length === PASSCODE_LENGTH) void attempt(v);
-          }}
-        />
-      )}
-    </Sheet>
+    <div className="lock-splash" role="dialog" aria-modal="true" aria-labelledby="lock-title">
+      <img className="lock-logo" src="./assets/logo.webp" alt={t("app.title")} width={720} height={252} />
+      <h1 id="lock-title" className="lock-wallet">{wallet.name}</h1>
+      <div className="lock-body">
+        {kind === "prf" ? (
+          <>
+            {error ? <p className="inline-message danger">{error}</p> : null}
+            <button type="button" className="primary-button wide" onClick={() => void attempt()}>
+              <Icon name="shield-check" /> {t("lock.biometric")}
+            </button>
+          </>
+        ) : (
+          <PasscodeInput
+            label={t("lock.passcode")}
+            value={code}
+            error={error}
+            onChange={(v) => {
+              setCode(v);
+              setError(undefined);
+              if (v.length === PASSCODE_LENGTH) void attempt(v);
+            }}
+          />
+        )}
+      </div>
+      <div className="lock-escapes">
+        <button type="button" className="text-button" onClick={onWallets}>
+          {t("lock.otherWallet")}
+        </button>
+        <button type="button" className="text-button" onClick={onClose}>
+          {t("lock.notNow")}
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -386,7 +411,12 @@ export function WalletsSheet({ onClose, onNew, onImport }: { onClose: () => void
   const [draft, setDraft] = useState("");
   const [deleting, setDeleting] = useState<string>();
   const [confirmName, setConfirmName] = useState("");
-  const hasFunds = (id: string) => scans[id]?.cards.some((c) => (c.balance?.length ?? 0) > 0 || c.pending) ?? false;
+  // A wallet is deleted only when a fresh read of the network shows it empty:
+  // an unread wallet (locked or archived) may still hold funds.
+  const deletable = (id: string) => {
+    const scan = scans[id];
+    return scan !== undefined && !scan.snapshot.positions.some((p) => p.utxos.length > 0) && !scan.cards.some((c) => c.pending || c.alert);
+  };
 
   return (
     <Sheet title={t("wallets.title")} onClose={onClose}>
@@ -411,7 +441,7 @@ export function WalletsSheet({ onClose, onNew, onImport }: { onClose: () => void
               </form>
             ) : deleting === w.id ? (
               <div className="stack">
-                {hasFunds(w.id) ? <p className="inline-message warn">{t("wallets.deleteBlocked")}</p> : null}
+                {!deletable(w.id) ? <p className="inline-message warn">{t(scans[w.id] ? "wallets.deleteBlocked" : "wallets.deleteUnlock")}</p> : null}
                 <label>
                   <span className="field-label">{t("wallets.deleteConfirm", { name: w.name })}</span>
                   <input className="field" value={confirmName} onChange={(e) => setConfirmName(e.target.value)} />
@@ -420,7 +450,7 @@ export function WalletsSheet({ onClose, onNew, onImport }: { onClose: () => void
                   <button type="button" className="secondary-button" onClick={() => setDeleting(undefined)}>
                     {t("common.cancel")}
                   </button>
-                  <button type="button" className="primary-button" disabled={confirmName !== w.name || hasFunds(w.id)} onClick={() => dispatch({ type: "wallet/remove", id: w.id })}>
+                  <button type="button" className="primary-button" disabled={confirmName !== w.name || !deletable(w.id)} onClick={() => dispatch({ type: "wallet/remove", id: w.id })}>
                     {t("wallets.delete")}
                   </button>
                 </div>

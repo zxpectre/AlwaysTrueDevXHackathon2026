@@ -91,6 +91,15 @@ describe.runIf(NETWORK)(`gcql end-to-end on ${NETWORK}`, () => {
       expect(await owner.escrowUtxos(p!.escrow)).toHaveLength(1);
     }
 
+    // EARLY: the owner (free) and a third party (sweep fee), right after the
+    // Pays, while the dev cancel window is still open on a public network.
+    expect(escrowPhase(cancel!.escrow, BigInt(Date.now()))).toBe("cancelable");
+    await cmd.refundEscrow(s, cancel!.txHash, { as: "owner" });
+    expect(await owner.escrowUtxos(cancel!.escrow)).toHaveLength(0);
+    expect(lovelaceOf(await cmd.instrumentValue(s, ids[1]!))).toBe(12n * ADA);
+    await cmd.refundEscrow(s, third!.txHash, { as: "third" });
+    expect(lovelaceOf(await cmd.instrumentValue(s, ids[3]!))).toBe(12n * ADA);
+
     // OP-REFUND-OWNER (depth 2) and OP-REFUND-RESCUE (depth 1) on the other two.
     await cmd.refundInstrument(s, "owner", ids[4]);
     expect(s.store.instrument(ids[4]!)!.position).toBe(2);
@@ -98,14 +107,6 @@ describe.runIf(NETWORK)(`gcql end-to-end on ${NETWORK}`, () => {
     await cmd.refundInstrument(s, "rescue", ids[5], { as: "third" });
     expect(s.store.instrument(ids[5]!)!.position).toBe(1);
     expect(lovelaceOf(await cmd.instrumentValue(s, ids[5]!))).toBe(12n * ADA);
-
-    // EARLY: the owner (free) and a third party (sweep fee).
-    expect(escrowPhase(cancel!.escrow, BigInt(Date.now()))).toBe("cancelable");
-    await cmd.refundEscrow(s, cancel!.txHash, { as: "owner" });
-    expect(await owner.escrowUtxos(cancel!.escrow)).toHaveLength(0);
-    expect(lovelaceOf(await cmd.instrumentValue(s, ids[1]!))).toBe(12n * ADA);
-    await cmd.refundEscrow(s, third!.txHash, { as: "third" });
-    expect(lovelaceOf(await cmd.instrumentValue(s, ids[3]!))).toBe(12n * ADA);
 
     // LATE: the merchant, after cancelUntil, pays the sweep fee.
     await waitUntil(late!.escrow.cancelUntil + 3_000n);

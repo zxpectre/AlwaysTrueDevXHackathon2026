@@ -6,7 +6,7 @@ import { DEFAULT_CONFIG } from "../config";
 import { parseAda } from "../domain/money";
 import { SessionProvider } from "../state/session";
 import { StoreProvider, useStore } from "../state/store";
-import { Onboarding } from "../views/Onboarding";
+import { App } from "../app/App";
 import { Keypad, SlideToConfirm } from "./widgets";
 
 const config = { ...DEFAULT_CONFIG, network: "preprod" as const };
@@ -83,19 +83,18 @@ describe("language and persistence", () => {
   });
 });
 
-describe("onboarding", () => {
-  it("shows the brand hero, then three steps, then the wallet connection", () => {
+describe("first run", () => {
+  it("opens straight on Cards: the tagline, one New wallet action and the tab bar, no onboarding", () => {
     vi.stubGlobal("fetch", () => Promise.reject(new Error("offline")));
     wrap(
       <SessionProvider>
-        <Onboarding />
+        <App />
       </SessionProvider>,
     );
-    expect(screen.getByRole("heading", { name: "Your CARD, your rules" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    expect(screen.getByRole("heading", { name: "Time to react. Power to recover." })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    fireEvent.click(screen.getByRole("button", { name: "Start" }));
-    expect(screen.getByRole("heading", { name: "Connect your wallet" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /^Your CARD, your rules/ })).toBeTruthy();
+    expect(screen.getByText("Stay always a QUANTUM step ahead")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: /New wallet/ })).toHaveLength(1);
+    expect(screen.getByRole("navigation")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
   });
 });

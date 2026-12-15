@@ -36,6 +36,53 @@ pub fn no_protocol_output(outputs: List<Output>, own_hash: ScriptHash) -> Bool {
   protocol_outputs(outputs, own_hash) == []
 }
 
+/// R-OUT-01 and R-OUT-02 in `OP-RELEASE` with a remainder: apart from the
+/// outputs that pay `merchant` with the marker (`is_merchant_payment`), the
+/// transaction has exactly one protocol output, as in `single_protocol_output`.
+pub fn release_protocol_output(
+  outputs: List<Output>,
+  own_hash: ScriptHash,
+  address: Address,
+  settles: fn(Assets) -> Bool,
+  merchant: Address,
+  marker: OutputReference,
+) -> Bool {
+  single_protocol_output(
+    unmarked_outputs(outputs, merchant, marker),
+    own_hash,
+    address,
+    settles,
+  )
+}
+
+/// R-OUT-01 and R-OUT-02 in `OP-RELEASE` without a remainder: no protocol
+/// output other than those that pay `merchant` with the marker.
+pub fn release_no_protocol_output(
+  outputs: List<Output>,
+  own_hash: ScriptHash,
+  merchant: Address,
+  marker: OutputReference,
+) -> Bool {
+  no_protocol_output(unmarked_outputs(outputs, merchant, marker), own_hash)
+}
+
+/// The outputs other than a merchant payment: an output at `merchant`
+/// carrying exactly `marker` as inline datum and no reference script. A datum
+/// hash or a reference script keeps the output in the list, so it still
+/// counts as a protocol output and fails R-OUT-01/02.
+fn unmarked_outputs(
+  outputs: List<Output>,
+  merchant: Address,
+  marker: OutputReference,
+) -> List<Output> {
+  let datum = marker_datum(marker)
+  list.filter(outputs, fn(output) { !and {
+        output.address == merchant,
+        output.datum == datum,
+        output.reference_script == None,
+      } })
+}
+
 /// R-OUT-03 and R-OUT-04 for a debt to a merchant or to the treasury: some
 /// output is at `address`, matches `owed` (the `Data` of an `Assets` or of a
 /// canonical `AssetList`), and carries `marker` as inline datum. Existence suffices (OPEN-10, resolved); the marker keeps each output

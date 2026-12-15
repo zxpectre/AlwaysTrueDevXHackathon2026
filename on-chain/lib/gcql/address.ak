@@ -1,6 +1,7 @@
 //// Protocol address derivation and address well-formedness.
 ////
-//// Implements R-ADDR-01 to R-ADDR-05, R-GEN-03 and DEF-WELL-FORMED.
+//// Implements R-ADDR-01 to R-ADDR-05, R-GEN-03, DEF-WELL-FORMED and the
+//// merchant part of R-PAY-05.
 
 use aiken/builtin
 use aiken/crypto.{ScriptHash, blake2b_224}
@@ -75,6 +76,16 @@ pub fn same_payment_credential(left: Address, right: Address) -> Bool {
 /// validator's script hash (DEF-PROTOCOL-ADDRESS).
 pub fn is_protocol_address(address: Address, own_hash: ScriptHash) -> Bool {
   address.payment_credential == Script(own_hash)
+}
+
+/// R-PAY-05 for the merchant: a merchant at a protocol address has a script
+/// stake credential, without which no output there could ever be spent
+/// (R-GEN-03). Any other merchant address passes.
+pub fn is_spendable_merchant(address: Address, own_hash: ScriptHash) -> Bool {
+  !is_protocol_address(address, own_hash) || when address.stake_credential is {
+    Some(Inline(Script(_))) -> True
+    _ -> False
+  }
 }
 
 fn is_hash_28(credential: Credential) -> Bool {

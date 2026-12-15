@@ -9,7 +9,7 @@
 
 use aiken/interval
 use cardano/address.{Address, Pointer}
-use cardano/transaction.{InlineDatum, Input, Output, Transaction}
+use cardano/transaction.{DatumHash, InlineDatum, Input, Output, Transaction}
 use gcql/address as gaddress
 use gcql/deployment
 use gcql/spend
@@ -720,5 +720,197 @@ test r_off_03_rejects_invalid_deployments() {
       ),
       own_hash,
     ),
+  }
+}
+
+// ## Merchant at a card (R-PAY-05, R-OUT-01, R-OUT-02, INV-01)
+//
+// A send pays a card: `E.merchantAddr` is a protocol address committing to
+// instrument parameters. `OP-RELEASE` pays it with the marker as inline datum
+// next to the successor, and nothing else changes.
+
+/// A card other than the escrow's successor.
+fn card() -> Address {
+  gaddress.instrument_address(
+    own_hash,
+    InstrumentParams { ..instrument(), ver: 2 },
+  )
+}
+
+/// The escrow of a send to `to`.
+fn send_escrow(to: Address) -> EscrowParams {
+  EscrowParams { ..e(), merchant_addr: to }
+}
+
+fn send_tx(to: Address, holding: Int, outputs: List<Output>) -> Transaction {
+  test_kit.tx(
+    [escrow_input(0, send_escrow(to), ada(holding)), wallet_input(0)],
+    outputs,
+    after_credit(),
+  )
+}
+
+fn card_paid(to: Address) -> Output {
+  marked_output(to, ada(8_000_000), out_ref(0))
+}
+
+fn release_to(to: Address) -> Action {
+  Release { escrow: send_escrow(to) }
+}
+
+test card_release_with_remainder() {
+  run(
+    release_to(card()),
+    send_tx(
+      card(),
+      held,
+      [remainder_output(), card_paid(card()), treasury_paid()],
+    ),
+  )
+}
+
+test card_release_without_remainder() {
+  run(
+    release_to(card()),
+    send_tx(card(), 10_000_000, [card_paid(card()), treasury_paid()]),
+  )
+}
+
+/// A2: the destination is the escrow's own successor. The marked output is
+/// the payment and the unmarked one the remainder.
+test card_release_to_own_successor() {
+  let succ = gaddress.instrument_address(own_hash, e().succ_params)
+  and {
+    run(
+      release_to(succ),
+      send_tx(
+        succ,
+        held,
+        [remainder_output(), card_paid(succ), treasury_paid()],
+      ),
+    ),
+    run(
+      release_to(succ),
+      send_tx(succ, 10_000_000, [card_paid(succ), treasury_paid()]),
+    ),
+    // The remainder still has to be there, unmarked.
+    !run(
+      release_to(succ),
+      send_tx(succ, held, [card_paid(succ), treasury_paid()]),
+    ),
+  }
+}
+
+/// An extra marked output at the card is paid by the submitter: allowed.
+test card_release_accepts_extra_marked_output() {
+  run(
+    release_to(card()),
+    send_tx(
+      card(),
+      held,
+      [
+        remainder_output(),
+        card_paid(card()),
+        marked_output(card(), ada(1_000_000), out_ref(0)),
+        treasury_paid(),
+      ],
+    ),
+  )
+}
+
+/// R-OUT-02: the card payment carries exactly the marker as inline datum and
+/// no reference script.
+test card_release_rejects_other_datums_or_reference_script() {
+  let tx = fn(paid) {
+    send_tx(card(), held, [remainder_output(), paid, treasury_paid()])
+  }
+  and {
+    run(release_to(card()), tx(card_paid(card()))),
+    !run(release_to(card()), tx(with_reference_script(card_paid(card())))),
+    !run(release_to(card()), tx(with_datum(card_paid(card())))),
+    !run(
+      release_to(card()),
+      tx(Output { ..card_paid(card()), datum: DatumHash(#"00") }),
+    ),
+    !run(release_to(card()), tx(output(card(), ada(8_000_000)))),
+  }
+}
+
+/// R-OUT-01: a marked output is excepted only at `E.merchantAddr`.
+test card_release_rejects_marked_output_elsewhere() {
+  let other = gaddress.instrument_address(
+    own_hash,
+    InstrumentParams { ..instrument(), ver: 3 },
+  )
+  and {
+    run(
+      release_to(card()),
+      send_tx(
+        card(),
+        held,
+        [remainder_output(), card_paid(card()), treasury_paid()],
+      ),
+    ),
+    !run(
+      release_to(card()),
+      send_tx(
+        card(),
+        held,
+        [
+          remainder_output(),
+          card_paid(card()),
+          marked_output(other, ada(1_000_000), out_ref(0)),
+          treasury_paid(),
+        ],
+      ),
+    ),
+  }
+}
+
+/// R-OUT-01: the exception exists only in `OP-RELEASE`. A marked protocol
+/// output next to a refund's successor fails.
+test card_marked_output_rejected_outside_release() {
+  let gift = marked_output(card(), ada(1_000_000), out_ref(0))
+  let third = EscrowRefundThird { escrow: send_escrow(card()) }
+  let third_tx = fn(extra) {
+    test_kit.tx(
+      [escrow_input(0, send_escrow(card()), ada(held)), wallet_input(0)],
+      [plain_successor(), sweep_output(), ..extra],
+      early(),
+    )
+  }
+  let owner_tx = fn(extra) {
+    refund_owner_tx(
+      [instrument_input(0, ada(held))],
+      [refund_owner_successor(), ..extra],
+    )
+  }
+  and {
+    run(third, third_tx([])),
+    !run(third, third_tx([gift])),
+    run(refund_owner(), owner_tx([])),
+    !run(refund_owner(), owner_tx([gift])),
+  }
+}
+
+/// §5.4: a card cannot authorize a merchant refund. A key signature does not
+/// count, and the withdrawal it would need fails under R-GEN-01 (tested in
+/// validators/gcql.ak).
+test card_merchant_refund_without_withdrawal_fails() {
+  let action = EscrowRefundMerchant { escrow: send_escrow(card()) }
+  let refund = fn(t) { run(action, t) }
+  let base = test_kit.tx(
+    [escrow_input(0, send_escrow(card()), ada(held)), wallet_input(0)],
+    [plain_successor()],
+    early(),
+  )
+  and {
+    // Control: the same refund of a key merchant's escrow, signed, passes.
+    run(
+      EscrowRefundMerchant { escrow: e() },
+      signed(escrow_tx([plain_successor()], early())),
+    ),
+    !refund(base),
+    !refund(signed(base)),
   }
 }

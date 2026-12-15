@@ -13,9 +13,9 @@ import { actionToData, markerToData, serialiseDataHex, settingsDatumFromData } f
 import { ProtocolError } from "./core/errors.js";
 import { marker } from "./core/inputs.js";
 import { type ObservedPay, readPay } from "./core/monitor.js";
-import { FALLBACK_RELEASE_FEE, FALLBACK_SWEEP_FEE, MAX_VALUE_SIZE } from "./core/protocol.js";
+import { FALLBACK_RELEASE_FEE, FALLBACK_SWEEP_FEE, MAX_UTXOS_PER_TX, MAX_VALUE_SIZE } from "./core/protocol.js";
 import type { AssetList, EscrowParams, InstrumentParams, PlutusAddress } from "./core/types.js";
-import { canonical, fromAssets, lovelace, lovelaceOf, matches, subtract } from "./core/value.js";
+import { add, canonical, fromAssets, lovelace, lovelaceOf, matches, subtract } from "./core/value.js";
 import { checkDeployment, deploymentFromJson, deploymentToJson } from "./deployment.js";
 import { PROTOCOL_PARAMS } from "./testing/emulator.test-kit.js";
 import { ADA, APPLY_DELAY, deployScenario, INITIAL, manyTokens, type Scenario, someDatumHash, TEST_POLICY } from "./testing/scenario.test-kit.js";
@@ -173,7 +173,6 @@ describe("OP-PAY", () => {
     const at = instrumentAddress(s.deployment.gcql.scriptHash, p);
     s.em.fund(at, 3n * ADA);
     s.em.fund(at, 4n * ADA, undefined, someDatumHash());
-    // R-OFF-12 would refuse two UTxOs; this builds what a non-conforming terminal could submit.
     const r = await pay(lovelace(5n * ADA), { terminalPolicy: undefined, skipTerminalPolicy: true });
     expect(Transaction.fromCBORHex(r.txCbor).body.inputs.length).toBeGreaterThanOrEqual(2);
     const [escrowOut] = outputsAt(s, r.txCbor, escrowAddress(s.deployment.gcql.scriptHash, r.escrow));
@@ -214,8 +213,10 @@ describe("OP-PAY", () => {
 
   it("R-OFF-12: a terminal refuses instruments outside its policy", async () => {
     expect(await anchorOf(() => pay(lovelace(5n * ADA), { terminalPolicy: { maxCreditWindow: 60_000n, minLovelace: 0n } }))).toBe("R-OFF-12");
+    expect(await anchorOf(() => pay(lovelace(5n * ADA), { terminalPolicy: { maxCreditWindow: 10n ** 12n, minLovelace: 21n * ADA } }))).toBe("R-OFF-12");
+    // A second UTxO that fits in the Pay is accepted, and its ADA counts toward the policy.
     s.em.fund(instrumentAddress(s.deployment.gcql.scriptHash, p), 2n * ADA);
-    expect(await anchorOf(() => pay(lovelace(5n * ADA), { terminalPolicy: { maxCreditWindow: 10n ** 9n, minLovelace: 0n } }))).toBe("R-OFF-12");
+    await expect(pay(lovelace(5n * ADA), { terminalPolicy: { maxCreditWindow: 10n ** 12n, minLovelace: 21n * ADA } })).resolves.toBeDefined();
   }, TIMEOUT);
 
   it("R-OFF-04: a script merchant must be a Plutus V2 or V3 script", async () => {
@@ -555,5 +556,95 @@ describe("settings (operator)", () => {
     expect(newer.escrow.releaseFee).toBe(next().releaseFee);
     expect(newer.escrow.sweepFee).toBe(next().sweepFee);
     s.submit(newer);
+  }, TIMEOUT);
+});
+
+describe("sends to a card (R-PAY-05, R-OUT-01, R-OUT-02)", () => {
+  let s: Scenario;
+  beforeEach(async () => {
+    s = await deployScenario();
+  }, TIMEOUT);
+
+  /** A Pay of the whole balance of `p` (every UTxO and asset) to `to`, released after creditUntil. */
+  const sendAll = async (p: InstrumentParams, to: PlutusAddress) => {
+    const at = instrumentAddress(s.deployment.gcql.scriptHash, p);
+    const balance = (await s.as(s.owner).instrumentUtxos(p)).map((u) => fromAssets(u.assets)).reduce((sum, v) => add(sum, v), [] as AssetList);
+    const r = await s.as(s.owner).pay({ skipTerminalPolicy: true, params: p, link: s.chain.links[1]!, merchantAddr: to, amount: canonical(balance) });
+    s.submit(r);
+    expect(s.em.at(at)).toHaveLength(0);
+    s.advance(r.escrow.creditUntil - s.now() + 2_000n);
+    return { pay: r, release: await s.as(s.third).release({ escrow: r.escrow }) };
+  };
+
+  it("moves every UTxO and every asset to another card, which can then be spent", async () => {
+    const p = await s.fund(lovelace(20n * ADA));
+    s.em.fund(instrumentAddress(s.deployment.gcql.scriptHash, p), 3n * ADA, manyTokens(2));
+    const card = s.params(10);
+    const to = instrumentAddress(s.deployment.gcql.scriptHash, card);
+    const { pay, release } = await sendAll(p, to);
+    // The card is paid with the marker as inline datum; nothing remains for the successor.
+    const paid = outputsAt(s, release.txCbor, to);
+    expect(paid).toHaveLength(1);
+    expect(datumAt(release.txCbor, paid[0]!.index)).toBeDefined();
+    expect(matches(paid[0]!.value, subtract(pay.escrow.amount, lovelace(pay.escrow.releaseFee)))).toBe(true);
+    expect(release.remainder).toEqual([]);
+    s.submit(release);
+    // The inline datum does not stop the card's owner from spending it (R-GEN-02).
+    const moved = await s.as(s.owner).refundOwner({ params: card, link: s.chain.links[12]! });
+    s.submit(moved);
+    expect(s.em.at(to)).toHaveLength(0);
+  }, TIMEOUT);
+
+  it("A2: the destination may be the escrow's own successor; the marked output is the payment", async () => {
+    const p = await s.fund(lovelace(20n * ADA));
+    const succ = instrumentAddress(s.deployment.gcql.scriptHash, withLock(p, s.chain.links[1]!));
+    const r = await s.as(s.owner).pay({ skipTerminalPolicy: true, params: p, link: s.chain.links[1]!, merchantAddr: succ, amount: lovelace(5n * ADA) });
+    s.submit(r);
+    s.advance(r.escrow.creditUntil - s.now() + 2_000n);
+    const rel = await s.as(s.third).release({ escrow: r.escrow });
+    const atSucc = outputsAt(s, rel.txCbor, succ);
+    expect(atSucc.filter((o) => datumAt(rel.txCbor, o.index) !== undefined)).toHaveLength(1);
+    expect(atSucc.filter((o) => datumAt(rel.txCbor, o.index) === undefined).map((o) => o.value)).toEqual([lovelace(15n * ADA)]);
+    s.submit(rel);
+  }, TIMEOUT);
+
+  it("the validator rejects a card payment without the marker", async () => {
+    const p = await s.fund(lovelace(20n * ADA));
+    const to = instrumentAddress(s.deployment.gcql.scriptHash, s.params(10));
+    const r = await s.as(s.owner).pay({ skipTerminalPolicy: true, params: p, link: s.chain.links[1]!, merchantAddr: to, amount: lovelace(5n * ADA) });
+    s.submit(r);
+    s.advance(r.escrow.creditUntil - s.now() + 2_000n);
+    const e = r.escrow;
+    const [utxo] = await s.as(s.third).escrowUtxos(e);
+    const m = { txHash: TransactionHash.toHex(utxo!.transactionId), outputIndex: Number(utxo!.index) };
+    const build = (merchantDatum: boolean) =>
+      s.as(s.third).buildUnchecked({
+        inputs: [utxo!],
+        action: { type: "Release", escrow: e },
+        outputs: [
+          { address: to, value: subtract(e.amount, lovelace(e.releaseFee)), ...(merchantDatum ? { datum: markerToData(m) } : {}) },
+          { address: e.treasuryAddr, value: lovelace(e.releaseFee), datum: markerToData(m) },
+          { address: instrumentAddress(s.deployment.gcql.scriptHash, e.succParams), value: lovelace(15n * ADA) },
+        ],
+        validity: { from: e.creditUntil + 1_000n },
+      });
+    await expect(build(true)).resolves.toBeDefined();
+    expect(await validatorRejects(() => build(false))).toBe(true);
+  }, TIMEOUT);
+
+  it("R-PAY-05: a protocol address that could never be spent is refused as destination", async () => {
+    const p = await s.fund(lovelace(20n * ADA));
+    const frozen: PlutusAddress = { payment: { type: "script", hash: s.deployment.gcql.scriptHash } };
+    expect(await anchorOf(() => s.as(s.owner).pay({ skipTerminalPolicy: true, params: p, link: s.chain.links[1]!, merchantAddr: frozen, amount: lovelace(5n * ADA) }))).toBe("R-PAY-05");
+  }, TIMEOUT);
+
+  it("R-OFF-12: a terminal accepts several UTxOs that fit in one Pay; R-OFF-07: more are refused", async () => {
+    const p = await s.fund(lovelace(20n * ADA));
+    const at = instrumentAddress(s.deployment.gcql.scriptHash, p);
+    s.em.fund(at, 3n * ADA);
+    const pay = () => s.as(s.merchant).pay({ terminalPolicy: TEST_POLICY, params: p, link: s.chain.links[1]!, merchantAddr: s.merchant.address, amount: lovelace(5n * ADA) });
+    await expect(pay()).resolves.toBeDefined();
+    for (let i = 2; i <= MAX_UTXOS_PER_TX; i++) s.em.fund(at, 2n * ADA);
+    expect(await anchorOf(pay)).toBe("R-OFF-07");
   }, TIMEOUT);
 });

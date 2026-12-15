@@ -14,8 +14,8 @@ describe("strings", () => {
     }
   });
   it("translates with placeholders and detects the language", () => {
-    expect(translate("en", "cards.counter", { n: 7, upcoming: 4 })).toBe("Card 7 · 4 upcoming");
-    expect(translate("es", "cards.counter", { n: 7, upcoming: 4 })).toBe("Tarjeta 7 · 4 siguientes");
+    expect(translate("en", "writer.holdNext", { prev: 7, n: 8 })).toBe("Card 7 written. Hold card 8.");
+    expect(translate("es", "writer.holdNext", { prev: 7, n: 8 })).toBe("Tarjeta 7 grabada. Acercá la tarjeta 8.");
     expect(detectLanguage("es-AR")).toBe("es");
     expect(detectLanguage("fr")).toBe("en");
   });

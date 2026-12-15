@@ -18,7 +18,7 @@ import { config as loadDotenv } from "dotenv";
 
 import { fromAddress } from "./core/address.js";
 import type { Hex, PlutusAddress } from "./core/types.js";
-import { confirmationsOf, fetchYaciChain, installYaciStoreFetchShim, type ProviderConfig } from "./indexer.js";
+import { confirmationsOf, fetchYaciChain, installYaciStoreFetchShim, type ProviderConfig, tipSlot } from "./indexer.js";
 
 const PUBLIC_CHAINS = { preview, preprod, mainnet } as const;
 export type PublicNetwork = keyof typeof PUBLIC_CHAINS;
@@ -155,6 +155,21 @@ export async function awaitTx(
     depth.onProgress?.(seen);
     if (seen >= depth.k) return;
     if (Date.now() > deadline) throw new Error(`Transaction ${txHash} has ${seen} of ${depth.k} confirmations after ${timeoutMs / 1000}s`);
+    await new Promise((r) => setTimeout(r, 2_000));
+  }
+}
+
+/**
+ * Wait until the chain tip reaches `slot`. A node checks a transaction's
+ * validity start against its ledger tip, not the wall clock, so a transaction
+ * valid from "now" is rejected until a block at or after that slot exists.
+ */
+export async function awaitSlot(provider: ProviderConfig, slot: bigint, timeoutMs = 600_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const tip = await tipSlot(provider);
+    if (tip !== undefined && BigInt(tip) >= slot) return;
+    if (Date.now() > deadline) throw new Error(`The chain tip did not reach slot ${slot} within ${timeoutMs / 1000}s (tip ${tip ?? "unknown"})`);
     await new Promise((r) => setTimeout(r, 2_000));
   }
 }

@@ -3,10 +3,10 @@
 | Field | Value |
 |---|---|
 | Title | GCQL-2026 |
-| Version | 0.0.3 |
+| Version | 0.0.4 |
 | Status | Draft |
 | Author | zxpectre |
-| Date | 2026-12-13 |
+| Date | 2026-12-15 |
 
 
 Anchors are frozen. Any change to an anchor ID or to anchored normative text requires explicit written approval from the author.
@@ -16,7 +16,8 @@ Anchors are frozen. Any change to an anchor ID or to anchored normative text req
 This document specifies an on-chain protocol for single-use value instruments on
 Cardano. A single shared Plutus V3 spending validator holds funds at addresses whose
 stake credential commits to all operation parameters; the outputs the validator requires
-at protocol addresses carry no datum. Spending from an instrument or successor is
+at protocol addresses carry no datum, except a merchant output at a protocol address,
+which carries the marker. Spending from an instrument or successor is
 authorized by revealing a link of a hash chain at an exact depth relative to its lock. An
 escrow can also be spent by its merchant, by any party for `sweepFee` before
 `cancelUntil`, and by any party after `creditUntil`. Three operations exist: `Pay` moves
@@ -425,11 +426,16 @@ is otherwise ignored.
 ### 6.3 Outputs
 
 #### R-OUT-01 {#R-OUT-01}
-A transaction MUST have at most one output at a protocol address, and that output MUST
-be at the address computed by the operation.
+A transaction MUST have at most one output at a protocol address that carries no datum,
+and that output MUST be at the address computed by the operation. In `OP-RELEASE`,
+outputs at `E.merchantAddr` that carry the marker as inline datum MAY also exist. No
+other output at a protocol address is allowed.
 
 #### R-OUT-02 {#R-OUT-02}
-An output at a protocol address MUST carry neither a datum nor a reference script.
+An output at a protocol address MUST NOT carry a reference script. It MUST NOT carry a
+datum unless, in `OP-RELEASE`, it is at `E.merchantAddr` and carries the marker as
+inline datum.
+Rationale (source, rule 9): a datum hash makes a UTxO unspendable; an inline datum does not.
 
 #### R-OUT-03 {#R-OUT-03}
 Every output required by an operation MUST match its owed value
@@ -517,9 +523,10 @@ Rationale (source, rule 5): otherwise a terminal could record a zero fee or its 
 Rationale (source, rule 5): a misconfigured fee source makes `Pay` fail instead of creating a stuck escrow.
 
 #### R-PAY-05 {#R-PAY-05}
-`E.merchantAddr` and `E.treasuryAddr` MUST NOT have the validator's script hash as
-payment credential.
-Rationale (source, rule 5): such an output would conflict with [R-OUT-02](#R-OUT-02) and block `Release`.
+`E.treasuryAddr` MUST NOT have the validator's script hash as payment credential. If
+`E.merchantAddr` has the validator's script hash as payment credential, its stake part
+MUST be a script credential.
+Rationale (source, rules 5 and 9): a treasury output at a protocol address would block `Release`, and a protocol address whose stake part is not a script can never be spent ([R-GEN-03](#R-GEN-03)).
 
 #### R-PAY-06 {#R-PAY-06}
 `E.merchantAddr` and `E.treasuryAddr` MUST NOT share a payment credential.
@@ -554,7 +561,7 @@ On an instrument or successor, depth 1 MUST authorize only `OP-PAY` or
 
 ### INV-01 {#INV-01}
 Every transaction spends from at most one protocol address and creates at most one
-protocol address, computed by the validator.
+protocol address computed by the validator, plus, in `OP-RELEASE`, `E.merchantAddr`.
 
 ### INV-02 {#INV-02}
 No revealed link authorizes a destination chosen in the transaction, except
@@ -620,8 +627,9 @@ A party holding a depth-1 link can execute `OP-PAY` to itself. Funds become paya
 after `creditUntil`; until then the owner or merchant can refund. If nobody refunds in
 time, the merchant recorded in that escrow is paid. Delivery of goods before
 `creditUntil` is credit extended by the merchant. A dishonest terminal can overcharge (a
-high `amount`, or two `Pay`s when an instrument holds several UTxOs); the same delay and
-the owner's monitoring limit it.
+high `amount`, or two `Pay`s when an instrument holds several UTxOs, which
+[R-OFF-07](#R-OFF-07) prevents for terminals that follow it); the same delay and the
+owner's monitoring limit it.
 
 ### 8.3 Races
 
@@ -659,12 +667,15 @@ afterwards (a mistaken deposit, a UTxO left out of the spend, a deposit to an ex
 escrow) is unprotected: any party can take it, or it becomes stuck. Residual UTxOs left at
 the original instrument by a `Pay` remain recoverable by the owner with depth 2 once the
 escrow of that `Pay` is finished, because that depth-2 link is also the owner's link for
-refunding the escrow.
+refunding the escrow. A `Pay` whose `merchantAddr` is a card sends a deposit to it: if
+that card is burned before `OP-RELEASE`, [R-OFF-18](#R-OFF-18) applies.
 
 #### R-OFF-07 {#R-OFF-07}
 A terminal building `OP-PAY` MUST include every UTxO at the instrument or successor
 address except those skipped under [R-OFF-13](#R-OFF-13), and the owner MUST include every
-spendable UTxO at the address it spends.
+spendable UTxO at the address it spends. When they do not fit in one transaction, the
+owner MUST spend them in several transactions that reveal the same link, and MUST submit
+them together.
 
 #### R-OFF-09 {#R-OFF-09}
 The owner MUST NOT present a burned address as a deposit destination and MUST warn when
@@ -675,8 +686,17 @@ The owner MUST monitor its instruments, escrows and successors and MUST notify e
 `OP-PAY`. Subject to [R-OFF-01](#R-OFF-01), the owner MUST automatically refund escrows
 created by an `OP-PAY` that it does not recognize when they hold ADA or known tokens (dust
 of unknown tokens is ignored), and MUST recover with depth 2 the UTxOs that a `Pay` left
-out, only after the escrow created by that `Pay` is refunded or released. The owner MUST warn when an instrument holds more than one UTxO, holds a value near
-`maxValueSize`, or holds tokens without a price or with little data.
+out, only after the escrow created by that `Pay` is refunded or released. The owner MUST warn when an instrument holds a value near
+`maxValueSize`. Tokens alone are not a reason to warn: the merchant is paid from `E.amount`,
+and [OP-RELEASE](#OP-RELEASE) sends `balance − E.amount`, tokens included, to the successor
+derived from `E.succParams`.
+
+#### R-OFF-18 {#R-OFF-18}
+Until an escrow created by the owner is released or refunded, the owner MUST check
+whether its `E.merchantAddr` is burned. When it is, the owner MUST notify and MUST offer
+to refund the escrow while a refund is possible. When value reaches a burned address of
+the owner, the owner MUST notify and MUST offer to recover it with depth 2.
+Rationale (source, "Burned addresses"): what arrives at a spent address is unprotected; a burned destination makes a send unprotected.
 
 ### 8.6 Decoy escrows
 
@@ -696,8 +716,9 @@ Before deployment, `OP-PAY`, every `Refund` operation and `OP-RELEASE` MUST be m
 the worst admitted case, with values near `maxValueSize` (5000 bytes).
 
 #### R-OFF-12 {#R-OFF-12}
-A terminal MUST reject instruments with insufficient ADA, with more than one UTxO, with a
-value near `maxValueSize`, or with a `creditWindow` above the terminal's policy.
+A terminal MUST reject instruments with insufficient ADA, with a total value near
+`maxValueSize`, with UTxOs that do not fit in one `OP-PAY`, or with a `creditWindow`
+above the terminal's policy.
 
 #### R-OFF-13 {#R-OFF-13}
 A terminal MUST skip UTxOs at protocol addresses that carry a datum hash.
@@ -866,6 +887,7 @@ ones, with its section.
 | 0.0.1 | 2026-12-12 | First version |
 | 0.0.2 | 2026-12-12 | Resolved OPEN-01, OPEN-02, OPEN-03, OPEN-05, OPEN-08, OPEN-09, OPEN-10, OPEN-11, OPEN-12, OPEN-13 and OPEN-14, as implemented by the validator in `on-chain/`. No anchor added, modified or deprecated. |
 | 0.0.3 | 2026-12-13 | Added [R-INP-03](#R-INP-03), [R-SET-05](#R-SET-05) and [R-OFF-17](#R-OFF-17). Modified [DEF-LINK](#DEF-LINK), [DEF-BEFORE](#DEF-BEFORE), [DEF-AFTER](#DEF-AFTER), [PARAM-FALLBACK-SWEEP-FEE](#PARAM-FALLBACK-SWEEP-FEE), [OP-PAY](#OP-PAY), [OP-REFUND-RESCUE](#OP-REFUND-RESCUE), [OP-REFUND-ESCROW-THIRD](#OP-REFUND-ESCROW-THIRD), [R-LINK-01](#R-LINK-01), [R-PAY-01](#R-PAY-01), [R-SET-03](#R-SET-03) and [R-OFF-16](#R-OFF-16), so that the anchored text states what the 0.0.2 resolutions decided. Resolved OPEN-06. Clarified the resolutions of OPEN-01, OPEN-05, OPEN-08 and OPEN-11. No anchor deprecated. |
+| 0.0.4 | 2026-12-15 | Modified [R-PAY-05](#R-PAY-05), [R-OUT-01](#R-OUT-01), [R-OUT-02](#R-OUT-02), [INV-01](#INV-01), [R-OFF-07](#R-OFF-07), [R-OFF-12](#R-OFF-12) and [R-OFF-16](#R-OFF-16), so that `E.merchantAddr` can be a card (a spendable protocol address) paid with the marker in `OP-RELEASE`, terminals accept instruments with several UTxOs that fit in one `OP-PAY`, and the owner sweeps more UTxOs in several transactions revealing the same link; [R-OFF-16](#R-OFF-16) no longer asks to warn about several UTxOs or about tokens without a price, since what the merchant does not charge reaches the successor. Added [R-OFF-18](#R-OFF-18). No anchor deprecated. No open issue opened or resolved. |
 
 ## Open Issues
 
@@ -1000,6 +1022,7 @@ ones, with its section.
 | [R-OFF-15](#R-OFF-15) | Security Considerations |
 | [R-OFF-16](#R-OFF-16) | Security Considerations |
 | [R-OFF-17](#R-OFF-17) | Security Considerations |
+| [R-OFF-18](#R-OFF-18) | Security Considerations |
 | [R-VEC-01](#R-VEC-01) | Test Vectors |
 | [R-EDIT-01](#R-EDIT-01) | Editing Rules |
 | [R-EDIT-02](#R-EDIT-02) | Editing Rules |

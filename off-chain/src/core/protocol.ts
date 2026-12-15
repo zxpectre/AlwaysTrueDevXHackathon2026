@@ -71,6 +71,16 @@ export const MAX_VALUE_SIZE = 5000;
 /** A value whose serialized size reaches this share of `maxValueSize` is "near" it. */
 export const NEAR_MAX_VALUE_SIZE = Math.floor(MAX_VALUE_SIZE * 0.8);
 
+/**
+ * R-OFF-07 / R-OFF-12: the most UTxOs one transaction spends from a protocol
+ * address. The validator's cost grows with the square of its script inputs:
+ * measured on the emulator (preview cost models), an `OP-PAY` of 20 UTxOs,
+ * half of them with tokens, uses about 9.6 M of the 14 M memory units; 26
+ * exceed them. More UTxOs are spent across several transactions that reveal
+ * the same link (R-OFF-07).
+ */
+export const MAX_UTXOS_PER_TX = 20;
+
 /** Default number of links in a new chain (OPEN-04: exhaustion is not specified). */
 export const DEFAULT_CHAIN_LENGTH = 64;
 
